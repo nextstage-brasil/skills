@@ -2,6 +2,25 @@
 
 Migration notes for skills promoted into this repository as the canonical home for agent-agnostic workflows.
 
+## Breaking change — harness installs no third-party skills (2026-11-30)
+
+Third-party skills (unpinned upstream content, run with agent permissions) leave install flow.
+
+| Before | After |
+| ------ | ----- |
+| `--preset agents` installed 8 externals (`langchain-*`, `mcp-builder`, `vitest`, `llm-evaluation`, `postgresql-table-design`) | NextStage skills only |
+| `--preset full` / `--all` / `--yes` installed Anthropics `skill-creator` | Not installed; `ns-harness` → `references/project-skill-authoring.md` self-contained |
+| `retired-skills.json`: `ns-skill-creator` → `skill-creator`, `langchain-fundamentals` / `langgraph-persistence` → externals | `ns-skill-creator` → `ns-harness`; old langchain ids join cleanup list |
+| `npx skills` unpinned | Pinned `SKILLS_CLI` (`packages/harness/src/installer.js`) |
+
+`templates/third-party-skills.json` replaces `external-skills.json`. Drives `harness update` / `init` cleanup and review-only suggestions printed after `init`.
+
+Cleanup removes skill dir + agent adapters + `manifest.skills.external` + `skills-lock.json` entry — only when harness-owned (recorded in manifest, or lock `source` matches listed upstream). Same-name skill from other source untouched.
+
+`postgresql-table-design` content absorbed (MIT, attributed) into `ns-harness` → `references/postgres-schema-design.md`; linked from `ns-coder`, `ns-reviewer`, `ns-postgres-rag`.
+
+**Consumer action:** `npx @nextstage-brasil/harness update` (`--dry-run` previews removals). Want a third-party skill back → review source, install yourself at pinned commit: `npx skills add <source>@<commit-sha> --skill <id>`. Skills installed by hand outside harness (not in manifest, other source) → audit manually.
+
 ## Claude Code alignment (2026-11-18)
 
 Harness outputs now work for Claude Code without changing Cursor or Antigravity behavior. Each change is either Claude-only (adapter/stub) or a bug fix for every host.

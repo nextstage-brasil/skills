@@ -11,13 +11,14 @@ import { syncGitignore, buildGitignoreBlock } from '../src/syncGitignore.js';
 import { generateAgentsMd } from '../src/generateAgentsMd.js';
 import { pruneRetiredSkills, assessPruneRetiredSkills } from '../src/pruneRetiredSkills.js';
 import { migrateRetiredSkillRefs } from '../src/migrateRetiredSkillRefs.js';
-import { groupExternalSkillsBySource, getExternalPreset } from '../src/externalSkills.js';
+import { pruneRemovedExternals, thirdPartySuggestions } from '../src/thirdPartySkills.js';
 import { pruneExcludedAgentAdapters } from '../src/pruneExcludedAgentAdapters.js';
 import { listSkillsToUpdate } from '../src/update.js';
 import { computeSkillFolderHash, planSkillUpdates } from '../src/skillUpdateDiff.js';
 import { resolveAgentsConfig, CLAUDE_MD_CONTENT, LEGACY_CLAUDE_MD_CONTENTS } from '../src/agentsLayout.js';
 import { syncClaudeMd } from '../src/syncClaudeMd.js';
-import { skillsCliAgents } from '../src/installer.js';
+import { skillsCliAgents, SKILLS_CLI } from '../src/installer.js';
+import { buildPostInstallNotes } from '../src/postInstallNotes.js';
 import { writeManifestAgents, writeManifestSkills, readManifestSkills } from '../src/manifest.js';
 import { untrackManagedSkills } from '../src/untrackManagedSkills.js';
 import { syncRootReadme, stripRootReadme } from '../src/syncRootReadme.js';
@@ -717,98 +718,80 @@ Should not land in canonical.
     const dryRunCli = runCli(['prune-retired-skills', '--dry-run', '--dir', tempDir], harnessRoot);
     assert(dryRunCli.status === 0, `prune-retired-skills --dry-run should pass: ${dryRunCli.stderr}${dryRunCli.stdout}`);
 
-    // 11b. migrate retired external skill ids in manifest before update/install
-    const migrateDir = mkdtempSync(join(tmpdir(), 'harness-migrate-retired-'));
+    // 11b. third-party skills: harness-installed copies are removed; same-name project skills stay
+    const removeDir = mkdtempSync(join(tmpdir(), 'harness-remove-external-'));
     try {
-      scaffoldProject(migrateDir, { agents: true, docs: false });
-      const migrateManifestPath = join(migrateDir, '.nextstage-harness', 'manifest.json');
-      const migrateManifest = JSON.parse(readFileSync(migrateManifestPath, 'utf8'));
-      migrateManifest.skills = {
+      scaffoldProject(removeDir, { agents: true, docs: false });
+      const removeManifestPath = join(removeDir, '.nextstage-harness', 'manifest.json');
+      const removeManifest = JSON.parse(readFileSync(removeManifestPath, 'utf8'));
+      removeManifest.skills = {
         preset: null,
         ns: ['ns-harness'],
-        external: ['langchain-fundamentals', 'langgraph-persistence', 'vitest'],
+        external: ['langchain-fundamentals', 'skill-creator'],
       };
-      writeFileSync(migrateManifestPath, `${JSON.stringify(migrateManifest, null, 2)}\n`, 'utf8');
-      mkdirSync(join(migrateDir, '.agents', 'skills', 'langchain-fundamentals'), { recursive: true });
-      writeFileSync(
-        join(migrateDir, '.agents', 'skills', 'langchain-fundamentals', 'SKILL.md'),
-        '# old\n',
-        'utf8',
-      );
+      writeFileSync(removeManifestPath, `${JSON.stringify(removeManifest, null, 2)}\n`, 'utf8');
+      writeFileSync(join(removeDir, 'skills-lock.json'), `${JSON.stringify({
+        version: 1,
+        skills: {
+          vitest: { source: 'antfu/skills', sourceType: 'github' },
+          'postgresql-table-design': { source: 'someone-else/fork', sourceType: 'github' },
+          'ns-harness': { source: 'nextstage-brasil/skills', sourceType: 'github' },
+        },
+      }, null, 2)}\n`, 'utf8');
+      for (const name of ['langchain-fundamentals', 'skill-creator', 'vitest', 'postgresql-table-design']) {
+        mkdirSync(join(removeDir, '.agents', 'skills', name), { recursive: true });
+        writeFileSync(join(removeDir, '.agents', 'skills', name, 'SKILL.md'), '# x\n', 'utf8');
+      }
+      mkdirSync(join(removeDir, '.claude', 'skills', 'vitest'), { recursive: true });
 
-      const dryMigrate = migrateRetiredSkillRefs(migrateDir, { dryRun: true });
-      assert(dryMigrate.migrations.length === 2, 'dry-run should detect both langchain remaps');
-      assert(!dryMigrate.written, 'dry-run must not write manifest');
+      const dryRemove = pruneRemovedExternals(removeDir, { dryRun: true, agents: ['claude-code'] });
+      const assessed = dryRemove.removable.map((e) => e.name).sort();
       assert(
-        JSON.parse(readFileSync(migrateManifestPath, 'utf8')).skills.external.includes(
-          'langchain-fundamentals',
-        ),
-        'dry-run leaves old external ids in place',
+        JSON.stringify(assessed) === JSON.stringify(['langchain-fundamentals', 'skill-creator', 'vitest']),
+        `only harness-owned third-party skills are removable, got ${assessed}`,
       );
+      assert(dryRemove.removed.length === 0, 'dry-run must not delete');
+      assert(existsSync(join(removeDir, '.agents', 'skills', 'vitest')), 'dry-run keeps dirs');
 
-      const migrated = migrateRetiredSkillRefs(migrateDir);
-      assert(migrated.written, 'migrate should rewrite manifest');
-      assert(
-        migrated.replacements.includes('langchain-build-agent')
-          && migrated.replacements.includes('langchain-agent-tracing'),
-        'migrate should queue replacements',
-      );
-      const after = readManifestSkills(migrateDir);
-      assert(!after.external.includes('langchain-fundamentals'), 'old fundamentals id removed');
-      assert(!after.external.includes('langgraph-persistence'), 'old persistence id removed');
-      assert(after.external.includes('langchain-build-agent'), 'build-agent recorded');
-      assert(after.external.includes('langchain-agent-tracing'), 'tracing recorded');
-      assert(after.external.includes('vitest'), 'unrelated external kept');
-
-      const listed = listSkillsToUpdate(migrateDir).skills;
-      assert(!listed.includes('langchain-fundamentals'), 'retired id must leave update list');
-      assert(listed.includes('langchain-build-agent'), 'replacement must enter update list via manifest');
+      const removedRun = pruneRemovedExternals(removeDir, { agents: ['claude-code'] });
+      assert(!existsSync(join(removeDir, '.agents', 'skills', 'vitest')), 'lock-owned third-party skill removed');
+      assert(!existsSync(join(removeDir, '.claude', 'skills', 'vitest')), 'adapter removed');
+      assert(!existsSync(join(removeDir, '.agents', 'skills', 'skill-creator')), 'manifest-owned third-party skill removed');
+      assert(existsSync(join(removeDir, '.agents', 'skills', 'postgresql-table-design')), 'same name from other source stays');
+      assert(removedRun.removable.length === 3, 'three skills removed');
+      assert((readManifestSkills(removeDir)?.external ?? []).length === 0, 'manifest externals cleared');
+      const lockAfter = JSON.parse(readFileSync(join(removeDir, 'skills-lock.json'), 'utf8'));
+      assert(!lockAfter.skills.vitest && lockAfter.skills['ns-harness'] && lockAfter.skills['postgresql-table-design'], 'lock drops only removed entries');
     } finally {
-      rmSync(migrateDir, { recursive: true, force: true });
+      rmSync(removeDir, { recursive: true, force: true });
     }
 
-    // 12. external skills registry groups installs by source
-    const grouped = groupExternalSkillsBySource([
-      'langchain-build-agent',
-      'langchain-agent-tracing',
-      'vitest',
-    ]);
-    assert(grouped.length === 2, 'external skills should group by source repo');
-    const langchainGroup = grouped.find((group) => group.source === 'langchain-ai/langchain-skills');
-    assert(langchainGroup?.skills.length === 2, 'langchain repo should include two skills');
-
-    const agentsPreset = getExternalPreset('agents');
-    assert(agentsPreset?.skills.length === 8, 'agents preset should include all eight external skills');
-    assert(agentsPreset?.skills.includes('langchain-build-agent'), 'agents preset should include langchain-build-agent');
-    assert(agentsPreset?.skills.includes('postgresql-table-design'), 'agents preset should include postgresql skill');
-    assert(agentsPreset?.nsSkills.includes('ns-agent-architecture'), 'agents preset should include NS architect skill');
-    assert(agentsPreset?.nsSkills.includes('ns-langgraph-agents'), 'agents preset should include ns-langgraph-agents');
-    assert(agentsPreset?.nsSkills.includes('ns-postgres-rag'), 'agents preset should include ns-postgres-rag');
-    assert(agentsPreset?.nsSkills.includes('ns-graphrag'), 'agents preset should include ns-graphrag');
-    assert(agentsPreset?.nsSkills.includes('ns-coder'), 'agents preset should include ns-coder');
-    assert(agentsPreset?.nsSkills.includes('ns-investigator'), 'agents preset should include ns-investigator');
-    assert(getExternalPreset('agents-api')?.id === 'agents', 'agents-api alias should resolve to agents');
-    assert(getExternalPreset('agent-creator')?.id === 'agents', 'agent-creator alias should resolve to agents');
+    // 12. third-party skills are suggested, never installed; skills CLI pinned
+    assert(/^skills@\d+\.\d+\.\d+$/.test(SKILLS_CLI), 'skills CLI must be pinned to an exact version');
+    const plainProject = thirdPartySuggestions(['ns-harness', 'ns-coder']).map((s) => s.id);
+    assert(plainProject.includes('skill-creator') && !plainProject.includes('vitest'), 'always-on stack only without agent skills');
+    const agentProject = thirdPartySuggestions(['ns-harness', 'ns-graphrag']);
+    assert(agentProject.some((s) => s.id === 'vitest'), 'agent skills enable agents stack suggestions');
+    assert(!agentProject.some((s) => s.id === 'langchain-fundamentals' || s.id === 'postgresql-table-design'), 'suggest:false entries hidden');
+    const notes = buildPostInstallNotes({ installedSkills: ['ns-harness'], thirdPartySuggestions: agentProject });
+    assert(notes.includes('NOT installed') && notes.includes('vitest (antfu/skills)'), 'post-install notes list suggestions with review warning');
 
     const agentsDryRun = runCli(['--dry-run', '--yes', '--preset', 'agents', '--dir', tempDir], harnessRoot);
     assert(agentsDryRun.status === 0, `agents preset dry-run should pass: ${agentsDryRun.stderr}${agentsDryRun.stdout}`);
     assert(
-      agentsDryRun.stdout.includes('langchain-build-agent') &&
-      agentsDryRun.stdout.includes('vitest') &&
       agentsDryRun.stdout.includes('ns-spec-driven') &&
       agentsDryRun.stdout.includes('ns-bug-report-diagnosis') &&
       agentsDryRun.stdout.includes('ns-langgraph-agents') &&
       agentsDryRun.stdout.includes('ns-postgres-rag') &&
-      agentsDryRun.stdout.includes('ns-graphrag'),
-      'agents dry-run should list spec-driven + bug-report diagnosis + labs + RAG + external skills',
+      agentsDryRun.stdout.includes('ns-graphrag') &&
+      !agentsDryRun.stdout.includes('langchain-build-agent') &&
+      !agentsDryRun.stdout.includes('External'),
+      'agents dry-run should list NextStage skills only',
     );
 
     const agentsAliasDryRun = runCli(['--dry-run', '--yes', '--preset', 'agents-api', '--dir', tempDir], harnessRoot);
     assert(agentsAliasDryRun.status === 0, `agents-api alias dry-run should pass: ${agentsAliasDryRun.stderr}${agentsAliasDryRun.stdout}`);
-    assert(
-      agentsAliasDryRun.stdout.includes('langchain-build-agent') && agentsAliasDryRun.stdout.includes('ns-spec-driven'),
-      'agents-api alias should install the unified agents preset',
-    );
+    assert(agentsAliasDryRun.stdout.includes('ns-spec-driven'), 'agents-api alias should install the unified agents preset');
 
     const frontendPrototypeDryRun = runCli(['--dry-run', '--yes', '--preset', 'frontend-prototype', '--dir', tempDir], harnessRoot);
     assert(frontendPrototypeDryRun.status === 0, `frontend-prototype preset dry-run should pass: ${frontendPrototypeDryRun.stderr}${frontendPrototypeDryRun.stdout}`);
@@ -849,14 +832,14 @@ Should not land in canonical.
     const restoreDir = mkdtempSync(join(tmpdir(), 'harness-restore-'));
     try {
       scaffoldProject(restoreDir, { agents: true, docs: false });
-      writeManifestSkills(restoreDir, { preset: 'p', ns: ['ns-harness'], external: ['skill-creator'] });
+      writeManifestSkills(restoreDir, { preset: 'p', ns: ['ns-harness'], external: ['legacy-ext'] });
       writeManifestSkills(restoreDir, { ns: ['ns-coder'] });
       const recorded = readManifestSkills(restoreDir);
       assert(recorded.preset === 'p' && recorded.ns.length === 2, 'manifest skills should merge, keep preset');
       const restorePlan = listSkillsToUpdate(restoreDir);
       assert(
-        restorePlan.skills.includes('ns-harness') && restorePlan.skills.includes('skill-creator'),
-        'update plan should include manifest skills missing on disk',
+        restorePlan.skills.includes('ns-harness') && !restorePlan.skills.includes('legacy-ext'),
+        'update plan should include manifest NS skills missing on disk, never externals',
       );
       writeFileSync(join(restoreDir, 'README.md'), '# App\n', 'utf8');
       assert(syncRootReadme(restoreDir).written, 'root README should get harness block');
@@ -866,13 +849,13 @@ Should not land in canonical.
       assert(stripRootReadme(readmeBody) === '# App\n', 'strip should restore original README');
       const ignored = buildGitignoreBlock(restoreDir);
       assert(
-        ignored.includes('/.agents/skills/ns-*') && ignored.includes('/.agents/skills/skill-creator/'),
+        ignored.includes('/.agents/skills/ns-*') && ignored.includes('/.agents/skills/legacy-ext/'),
         'gitignore block should cover ns-* and manifest externals',
       );
 
       const gitRun = (args) => spawnSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', ...args], { cwd: restoreDir, encoding: 'utf8' });
       gitRun(['init', '-q']);
-      for (const file of ['.agents/skills/ns-x/SKILL.md', '.agents/skills/skill-creator/SKILL.md', '.agents/skills/mine/SKILL.md', 'skills-lock.json']) {
+      for (const file of ['.agents/skills/ns-x/SKILL.md', '.agents/skills/legacy-ext/SKILL.md', '.agents/skills/mine/SKILL.md', 'skills-lock.json']) {
         mkdirSync(dirname(join(restoreDir, file)), { recursive: true });
         writeFileSync(join(restoreDir, file), 'x\n', 'utf8');
       }
@@ -880,7 +863,7 @@ Should not land in canonical.
       gitRun(['commit', '-q', '-m', 'seed']);
       const { untracked } = untrackManagedSkills(restoreDir);
       assert(
-        untracked.includes('.agents/skills/ns-x') && untracked.includes('.agents/skills/skill-creator') && untracked.includes('skills-lock.json'),
+        untracked.includes('.agents/skills/ns-x') && untracked.includes('.agents/skills/legacy-ext') && untracked.includes('skills-lock.json'),
         'untrack should drop ns-*, manifest externals and skills-lock.json',
       );
       const tracked = gitRun(['ls-files']).stdout;

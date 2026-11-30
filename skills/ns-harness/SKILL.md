@@ -40,6 +40,7 @@ Read chosen reference **in full**; follow it. Do not improvise parallel workflow
 | `references/code-skill-routing.md` | Entry priority + handoffs between implementation skills |
 | `references/subagent-dispatch.md` | Spawn gate: cheap vs heavy execute; **MUST** exact `{name}` when gate requires. **FORBIDDEN** child Task `inherit` / platform `coder` / `reviewer` |
 | `references/agent-artifact-compress.md` | **Pre-save** on agent-facing drafts only (caveman ultra; never chat) |
-| `references/project-skill-authoring.md` | Author project-local skills — requires Anthropics `skill-creator` + `harness sync` |
+| `references/postgres-schema-design.md` | PostgreSQL DDL baseline: types, constraints, indexes, migration safety (project rules win) |
+| `references/project-skill-authoring.md` | Author project-local skills (self-contained workflow, no third-party install) + `harness sync` |
 
 Read only file(s) the active workflow names. Do not assume stack unless detected in rules or context.

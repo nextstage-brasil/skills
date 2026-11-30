@@ -2,17 +2,17 @@
 
 Create/improve **project-local** agent skills in harness consumer — not `nextstage-brasil/skills` catalog.
 
-## Prerequisites — Anthropics skill-creator
+## Tooling — no third-party install
 
-Workflow/evals/scripts/description optimization from upstream **skill-creator** ([anthropics/skills](https://github.com/anthropics/skills)).
+Harness never installs third-party skills. Follow workflow below. Host already ships skill-authoring skill (built-in, or human reviewed + installed at pinned commit) → may use it for evals/description tuning; path overrides + post-create sync still apply. Never install upstream skill on own initiative.
 
-```bash
-npx skills add https://github.com/anthropics/skills --skill skill-creator -y
-```
+## Workflow
 
-`npx @nextstage-brasil/harness --preset full --yes` also installs `skill-creator`.
-
-Read `.agents/skills/skill-creator/SKILL.md` (or `~/.agents/skills/skill-creator/SKILL.md`). Apply **path overrides** + **post-create sync** below.
+1. **Intent** — what skill does, when trigger, expected output. Ask human only for gaps.
+2. **Draft** — `SKILL.md` < 500 lines; workflow in body, detail in `references/`, deterministic steps in `scripts/`.
+3. **Description** — trigger contexts + near-miss exclusions; slightly pushy (under-trigger common).
+4. **Evals** — `evals/evals.json`, 2–3 realistic prompts + expected outcome. Run each with skill vs without (or vs previous version); compare outputs.
+5. **Iterate** — generalize from failures; no overfit to eval strings. Repeat 4–5 until human satisfied.
 
 ## Path overrides (consumer)
 
@@ -21,8 +21,7 @@ Read `.agents/skills/skill-creator/SKILL.md` (or `~/.agents/skills/skill-creator
 | New/edited skill | `.agents/skills/<kebab-case-name>/` | `name` frontmatter = directory |
 | `SKILL.md` | `.agents/skills/<name>/SKILL.md` | English unless `AGENTS.md` says otherwise |
 | `references/`, `scripts/`, `evals/` | Under skill dir | `evals/evals.json` — 2–3 prompts when useful |
-| Eval workspace | `skill-creator-workspace/` | `iteration-N/eval-<id>/` |
-| Upstream tooling | `.agents/skills/skill-creator/` | `scripts/`, `eval-viewer/` |
+| Eval workspace | `<name>-workspace/` (gitignored) | `iteration-N/eval-<id>/` |
 
 **Never** save project skills to repo-root `skills/` — maintainer catalog only.
 
@@ -57,4 +56,4 @@ Official / vendor **framework** skills win on framework idiom (Laravel, Cypress,
 
 ## Description optimization
 
-Stable skill → offer upstream description optimization (`run_loop.py`). Update frontmatter, then `harness sync` if adapters need refresh.
+Stable skill → test description with should-trigger / should-not-trigger prompts; tighten wording. Update frontmatter, then `harness sync` if adapters need refresh.

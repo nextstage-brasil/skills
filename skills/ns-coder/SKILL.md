@@ -123,6 +123,7 @@ Then:
 - **No gratuitous comments** unless requested
 - Tests per `AGENTS.md` Docker + testing; container/commands in `architecture-rules.md`
 - **Ask before** (gate — stop, ask): new dependency; abstraction without 2 concrete uses; DB schema or shared contract change; CI/deploy/infra config; moving files across packages
+- **PostgreSQL DDL/migration** (approved): follow `../ns-harness/references/postgres-schema-design.md` under project rules
 - **Protected tests:** paths listed as Domain invariants / protected tests in `architecture-rules.md` — keep green; never weaken, delete, or skip to pass
 - **Library divergence:** docs/rules disagree with real library API → follow library, report drift
 - Under `execution-handoff.md` / `run-implementation`: **unit/integration only** — no E2E unless the user explicitly asks; no review gate (parent Step 5)

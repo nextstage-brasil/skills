@@ -163,7 +163,7 @@ npx @nextstage-brasil/harness agents set --agent antigravity --agent claude
 
 Updates only skills that **changed** (compares local/source content hash). Skips up-to-date installs. Does **not** install new catalog entries. Use `--force` to refresh everything.
 
-`.nextstage-harness/manifest.json` → `skills` (`preset`, `ns`, `external`) records what the harness installed. `update` restores any recorded skill missing from `.agents/skills/` (e.g. after deleting the folder). `ns-*` and external skills are gitignored; `init`/`update` also run `git rm --cached` on already-tracked ones (files kept, no commit) and on `skills-lock.json`. Older projects are migrated from the installed skills on the first `update`.
+`.nextstage-harness/manifest.json` → `skills` (`preset`, `ns`, `external`) records what the harness installed (`external` is legacy: `update` deletes those third-party skills and clears the list). `update` restores any recorded skill missing from `.agents/skills/` (e.g. after deleting the folder). `ns-*` (and legacy external) skills are gitignored; `init`/`update` also run `git rm --cached` on already-tracked ones (files kept, no commit) and on `skills-lock.json`. Older projects are migrated from the installed skills on the first `update`.
 
 ```bash
 npx @nextstage-brasil/harness update
@@ -183,7 +183,7 @@ npx @nextstage-brasil/harness --skill ns-frontend-design --skill ns-docs-writer 
 
 ### Agents stack
 
-SDD + LangGraph labs + LangChain/MCP/eval externals:
+SDD + LangGraph labs + RAG:
 
 ```bash
 npx @nextstage-brasil/harness --preset agents --yes
@@ -237,7 +237,7 @@ Deep installer reference: [docs/README_INSTALLER.md](docs/README_INSTALLER.md)
 | `gitlab`             | Everything in `spec-driven`, plus GitLab issues, board sync, CI generator, requirements enricher (alias: `spec-driven-gitlab`) |
 | `project-manager`    | Human PM toolkit — `ns-project-manager` + `ns-requirements-enricher` (**no** SDD/code workers) |
 | `frontend`           | UI design, reverse prototype (`ns-proto-creator`), visual guides (alias: `frontend-prototype`)        |
-| `agents`             | `spec-driven` + LangGraph labs + `ns-postgres-rag` + `ns-graphrag` + LangChain/MCP/eval externals (aliases: `agent-creator`, `agents-api`) |
+| `agents`             | `spec-driven` + LangGraph labs + `ns-postgres-rag` + `ns-graphrag` (aliases: `agent-creator`, `agents-api`) |
 | `full`               | Bundled presets (`gitlab` + `frontend` + `project-manager` + `agents`); includes `ns-postgres-rag` + `ns-graphrag` via `agents` |
 
 ```bash
@@ -258,7 +258,7 @@ Choose **one** of:
 | Skills     | `--skill <id>` (repeatable) | Only those skills + catalog `depends` + alwaysInstall |
 | Everything | `--all`                     | Full NextStage catalog                                |
 
-Skill ids match directory names under `skills/<skill-id>/` in the [skills repo](https://github.com/nextstage-brasil/skills). External ids come from `external-skills.json` (see `harness list`).
+Skill ids match directory names under `skills/<skill-id>/` in the [skills repo](https://github.com/nextstage-brasil/skills). Third-party skills are never installed: `templates/third-party-skills.json` drives `harness update` cleanup of copies older versions installed and the review-only suggestions printed after `init`. The Skills CLI is pinned (`SKILLS_CLI` in `src/installer.js`).
 
 Interactive wizard groups catalog skills by `catalog.json` **categories**. `implementation` is code workers (no RAG). Pick **Retrieval (RAG)** for `ns-postgres-rag` / `ns-graphrag`. **Labs (agents)** is `ns-agent-adaptation`, `ns-agent-architecture`, `ns-langgraph-agents`, `ns-agent-platform`. `--preset agents` still installs RAG + labs together.
 

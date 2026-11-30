@@ -16,13 +16,14 @@ const skillsDir = join(repoRoot, 'skills');
 const catalogPath = join(__dirname, '..', 'templates', 'catalog.json');
 const skillPathsPath = join(__dirname, '..', 'templates', 'skill-paths.json');
 const retiredPath = join(__dirname, '..', 'templates', 'retired-skills.json');
-const externalPath = join(__dirname, '..', 'templates', 'external-skills.json');
+const thirdPartyPath = join(__dirname, '..', 'templates', 'third-party-skills.json');
 
 const catalog = JSON.parse(readFileSync(catalogPath, 'utf8'));
 const retiredSkills = JSON.parse(readFileSync(retiredPath, 'utf8'));
-const externalCatalog = JSON.parse(readFileSync(externalPath, 'utf8'));
+const thirdPartyCatalog = JSON.parse(readFileSync(thirdPartyPath, 'utf8'));
+const thirdPartySkills = thirdPartyCatalog.skills ?? {};
+const thirdPartyStacks = thirdPartyCatalog.stacks ?? {};
 const catalogSkills = new Set(Object.keys(catalog.depends));
-const externalSkillIds = new Set(Object.keys(externalCatalog.skills ?? {}));
 
 const errors = [];
 
@@ -81,7 +82,7 @@ for (const [oldName, newName] of Object.entries(retiredSkills)) {
   if (catalogSkills.has(oldName)) {
     errors.push(`retired-skills.json lists "${oldName}" but it is still in catalog.json`);
   }
-  if (!catalogSkills.has(newName) && !externalSkillIds.has(newName)) {
+  if (!catalogSkills.has(newName)) {
     errors.push(`retired-skills.json maps "${oldName}" to unknown skill "${newName}"`);
   }
   if (oldName === newName) {
@@ -89,36 +90,26 @@ for (const [oldName, newName] of Object.entries(retiredSkills)) {
   }
 }
 
-for (const [skillId, entry] of Object.entries(externalCatalog.skills ?? {})) {
+// Third-party skills are never installed; entries only drive update cleanup + init suggestions.
+for (const [skillId, entry] of Object.entries(thirdPartySkills)) {
   if (!entry.source) {
-    errors.push(`external-skills.json: "${skillId}" missing source`);
+    errors.push(`third-party-skills.json: "${skillId}" missing source`);
   }
-  if (!entry.stack || !externalCatalog.stacks?.[entry.stack]) {
-    errors.push(`external-skills.json: "${skillId}" has unknown stack "${entry.stack}"`);
+  if (!Object.prototype.hasOwnProperty.call(thirdPartyStacks, entry.stack)) {
+    errors.push(`third-party-skills.json: "${skillId}" has unknown stack "${entry.stack}"`);
   }
   if (catalogSkills.has(skillId)) {
-    errors.push(`external-skills.json: "${skillId}" collides with a NextStage catalog skill`);
+    errors.push(`third-party-skills.json: "${skillId}" collides with a NextStage catalog skill`);
+  }
+  if (Object.prototype.hasOwnProperty.call(retiredSkills, skillId)) {
+    errors.push(`third-party-skills.json: "${skillId}" collides with retired-skills.json`);
   }
 }
 
-for (const [presetId, preset] of Object.entries(externalCatalog.presets ?? {})) {
-  for (const skillId of preset.skills ?? []) {
-    if (!externalCatalog.skills?.[skillId]) {
-      errors.push(`external-skills.json preset "${presetId}" references unknown skill "${skillId}"`);
-    }
-  }
-  for (const skillId of preset.nsSkills ?? []) {
+for (const [stackId, stack] of Object.entries(thirdPartyStacks)) {
+  for (const skillId of stack.whenAnySkill ?? []) {
     if (!catalogSkills.has(skillId)) {
-      errors.push(`external-skills.json preset "${presetId}" references unknown NS skill "${skillId}"`);
-    }
-  }
-  if (presetId === 'agents') {
-    const presetSkills = new Set(preset.skills ?? []);
-    for (const [skillId, entry] of Object.entries(externalCatalog.skills ?? {})) {
-      if (entry.stack !== 'agents') continue;
-      if (!presetSkills.has(skillId)) {
-        errors.push(`agents preset must include all agents stack skills; missing "${skillId}"`);
-      }
+      errors.push(`third-party-skills.json stack "${stackId}" whenAnySkill references unknown skill "${skillId}"`);
     }
   }
 }
@@ -174,4 +165,4 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log(`OK: catalog.json in sync with ${skillDirs.length} skills; ${Object.keys(externalCatalog.skills ?? {}).length} external skills`);
+console.log(`OK: catalog.json in sync with ${skillDirs.length} skills; ${Object.keys(thirdPartySkills).length} third-party skills (never installed)`);

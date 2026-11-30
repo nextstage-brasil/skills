@@ -28,7 +28,7 @@ docs/context|specs|versions/      # SDD artifacts (.gitkeep in each)
 
 **Skills:** canonical in `.agents/skills/` (Skills CLI). **Cursor** (including subagents) discovers skills there directly. **Claude Code** reads `.claude/skills/` — `harness sync` symlinks from canonical when Claude is a target agent. Invoke via the Skills menu / slash (e.g. `/ns-coder`).
 
-**Project-local skills:** install Anthropics `skill-creator` — `npx skills add https://github.com/anthropics/skills --skill skill-creator -y` (or `--preset full` installs it). Follow `.agents/skills/skill-creator/SKILL.md`; path overrides in installed `ns-harness` → `references/project-skill-authoring.md`. Run `harness sync` after each create or edit.
+**Project-local skills:** follow installed `ns-harness` → `references/project-skill-authoring.md`. The harness installs no third-party skills; review any upstream skill (source + pinned commit) before adding it yourself. Run `harness sync` after each create or edit.
 
 ## 2. Commands
 
@@ -129,7 +129,7 @@ Both read the same canonical rule bodies from `.nextstage-harness/rules/`. Skill
 Commit:
 
 - `.nextstage-harness/` (canonical rules + manifest)
-- Not committed: `.agents/skills/ns-*`, external skills, `skills-lock.json` (gitignored; restored from `manifest.json` → `skills` via `harness update`). Project-authored skills under `.agents/skills/` stay committed.
+- Not committed: `.agents/skills/ns-*`, `skills-lock.json` (gitignored; restored from `manifest.json` → `skills` via `harness update`). Legacy third-party skills recorded under `skills.external` are deleted by `harness update`, never restored. Project-authored skills under `.agents/skills/` stay committed.
 - `AGENTS.md`, `CLAUDE.md` (if present)
 
 Do **not** commit generated adapters — `harness sync` manages a block in `.gitignore`:

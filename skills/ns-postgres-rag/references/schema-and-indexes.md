@@ -1,6 +1,6 @@
 # Schema and indexes
 
-Target DDL for report. Snippets: `templates/snippets/`. Not shipped migration.
+Target DDL for report. Snippets: `templates/snippets/`. Not shipped migration. General column/constraint/index/migration baseline: `../../ns-harness/references/postgres-schema-design.md`.
 
 ## Core tables
 

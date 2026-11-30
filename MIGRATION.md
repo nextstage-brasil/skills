@@ -15,6 +15,7 @@ npx @nextstage-brasil/harness@1 --preset spec-driven --yes
 4. **Business face** — `ns-commercial-budget` and `ns-delivery-schedule` nested under `ns-project-manager/references/`. `ns-requirements-enricher` is a catalog skill again (restored 2026-08-28).
 5. **Presets** — declarative JSON in `presets/`; harness reads `presets/index.json` at runtime.
 6. **`nsutil-mcp` removed** — not a catalog skill; generated in the application at use time.
+7. **No third-party skills** (2026-11-30) — harness stops installing upstream skills (`skill-creator`, `langchain-*`, `mcp-builder`, `vitest`, `llm-evaluation`, `postgresql-table-design`). `harness update` deletes copies it installed; `init` only lists them for review. Details: `skills/_meta/MIGRATION.md`.
 
 ## Rename map (install by new name)
 

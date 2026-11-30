@@ -144,6 +144,7 @@ Keep anti-patterns delegation above. Extra criteria when diff touches agent/LLM 
 
 - N+1, unnecessary renders, missing validation
 - SQL injection, XSS, sensitive logs
+- PostgreSQL DDL/migration in diff: check vs `../ns-harness/references/postgres-schema-design.md` (unindexed FK, `timestamp` w/o tz, float money, blocking index/table rewrite on live table)
 - Coupling that blocks testing
 
 | Finding | Severity |

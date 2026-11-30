@@ -188,12 +188,8 @@ function buildInstalledSkillsSection(installed) {
   return `| Role | Skills |\n| ---- | ------ |\n${rows.join('\n')}`;
 }
 
-function buildSkillCreatorSection(installed) {
-  const has = installed.includes('skill-creator');
-  if (has) {
-    return 'Follow `.agents/skills/skill-creator/SKILL.md` for workflow, evals, and description optimization. Save project skills under `.agents/skills/<name>/` — path overrides and sync: installed `ns-harness` → `references/project-skill-authoring.md`. After each create or edit run `npx @nextstage-brasil/harness sync`.';
-  }
-  return 'Install Anthropics **skill-creator** to author project-local skills in `.agents/skills/`:\n\n```bash\nnpx skills add https://github.com/anthropics/skills --skill skill-creator -y\n```\n\nOr: `npx @nextstage-brasil/harness --preset full --yes` (installs skill-creator). Then read `.agents/skills/skill-creator/SKILL.md` and `ns-harness` → `references/project-skill-authoring.md`.';
+function buildProjectSkillsSection() {
+  return 'Author project-local skills under `.agents/skills/<name>/` per installed `ns-harness` → `references/project-skill-authoring.md`. The harness never installs third-party skills; review any upstream skill (source + pinned commit) before adding it. After each create or edit run `npx @nextstage-brasil/harness sync`.';
 }
 
 function buildComplementsNote(installed) {
@@ -330,7 +326,7 @@ ${buildComplementsNote(installed)}
 
 ### Project-local skills
 
-${buildSkillCreatorSection(installed)}
+${buildProjectSkillsSection()}
 
 ## Hard stops / FORBIDDEN
 

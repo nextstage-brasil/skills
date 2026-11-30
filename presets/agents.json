@@ -1,7 +1,7 @@
 {
   "name": "agents",
   "requires_harness": ">=1.0.0",
-  "description": "Spec-driven + agent design + LangGraph labs + Postgres RAG + GraphRAG + LangChain/MCP/eval externals",
+  "description": "Spec-driven + agent design + LangGraph labs + Postgres RAG + GraphRAG",
   "extends": "spec-driven",
   "includes": [
     "skills/ns-agent-adaptation",
