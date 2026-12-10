@@ -136,11 +136,16 @@ jobs:
   qa-homologation-tests:
     # One discover command for CI and maintainers: no hand-kept file list.
     # 3.9 = floor the skill promises; 3.12 = current.
-    runs-on: ubuntu-latest
+    # setup-python ships no 3.9 build for newer Ubuntu images: pin that leg to 24.04.
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        python-version: ['3.9', '3.12']
+        include:
+          - python-version: '3.9'
+            os: ubuntu-24.04
+          - python-version: '3.12'
+            os: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
