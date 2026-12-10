@@ -76,7 +76,7 @@ Save stdout to `<run_dir>/env/<command>-<n>.json`, then:
 
 | Result | Action |
 | ------ | ------ |
-| exit 0 | Register `created_resources` in `run.json` (`via: qa-env`, `created_at`, `created_by_phase`) → `--check-run` |
+| exit 0 | Register each resource: `qa_run.py register --via qa-env` (`created_at`, `created_by_phase` filled; `--check-run` rules) |
 | exit 2 / 3 | Contract break → **stall** (stop + ask). Never retry, never ENV class |
 
 Checks: schema (id charset), keys allowed per command, `ok`/`error` pairing, health `ok` vs checks, `down` not `ok` with `failed`, unique resources, run-owned ids (`created_resources`, `removed`, `skipped`) + data refs.

@@ -36,21 +36,13 @@ if sys.version_info < MIN_PYTHON:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from qa_automation_rules import AUTOMATION_LEVEL, AUTOMATION_PHASE, TERMINAL_STATES, selection_problems  # noqa: E402
-from qa_artifacts import (  # noqa: E402
-    JUDGMENT_FILE,
-    LEDGER_FILE,
-    PLAN_FILE,
-    checked_ledger,
-    read_json,
-    require_profile_pin,
-)
+from qa_automation_rules import AUTOMATION_LEVEL, AUTOMATION_PHASE, TERMINAL_STATES  # noqa: E402
 from qa_common import InvalidInput, Rejected, load_json, write_json_atomic  # noqa: E402
-from qa_judge_rules import LOOP_BLOCKED, LOOP_ENDED, LOOP_PASSED, AdherenceMissing, judge  # noqa: E402
 from qa_output import Output, add_verbose  # noqa: E402
-from qa_policy import load_policy  # noqa: E402
+from qa_artifacts import CLEANUP_PLAN_FILE  # noqa: E402
+from qa_phase_gates import ENDING_ANSWERS, LEVEL_PHASES, automation_errors, judge_errors as judge_gate_errors  # noqa: E402
 from qa_profile_rules import load_valid_profile  # noqa: E402
-from qa_run_rules import RELEASE_ANSWERS, check_run  # noqa: E402
+from qa_run_rules import check_run  # noqa: E402
 from qa_schema_lite import SchemaLiteError, load_schema  # noqa: E402
 
 EXIT_OK = 0
@@ -71,23 +63,17 @@ _ALL_CATEGORIES = ("containers", "volumes", "images", "worktrees", "evidence")
 # L1 publishes nothing: the local report and everything it cites survive (trailing / = whole folder).
 L1_KEPT_FILES = ("report.md", "qa-ledger.json", "verdict.json", "qa-judgment.json", "evidence/", "results/",
                  "runner/", "raw/spec-fix/")  # round manifests + spec fix diffs: the gate re-checks them
-PLAN_FILE_NAME = "cleanup-plan.json"
 DEFAULT_LOG = "docs/qa/cleanup.log"
 DEFAULT_SCRIPT = "<environment.script>"
 WORKTREE_PRECONDITIONS = ("no pending changes (never --force)", "branch pushed when it carries commits")
 
 # Full success = every phase gate of the effective level passed (any verdict); L2+ also every capture uploaded.
-_BASE_PHASES = ("Q0", "Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q7b")
-_REQUIRED_PASSED = {
-    "L1": _BASE_PHASES,
-    "L2": (*_BASE_PHASES, "Q9"),
-    "L3": (*_BASE_PHASES, "Q8", "Q9"),
-}
+_REQUIRED_PASSED = {level: tuple(phase for phase in phases if phase != "Q10")
+                    for level, phases in LEVEL_PHASES.items() if level != "L0"}
 # Q8 skipped is accepted only as the script-recorded no-op (--check-run ties skipped to automation.skip_reason).
 _ACCEPTED_STATES = {AUTOMATION_PHASE: TERMINAL_STATES}
 _UPLOADED = ("complete", "not_needed", "withheld")
 _OPEN_STATES = ("failed", "running")
-_ENDING_ANSWERS = ("stop", "do_not_publish")
 
 _KEEP_ALL_REASONS = {
     "upload_partial": "captures not uploaded: human attaches them from the evidence dir",
@@ -241,57 +227,6 @@ def _check_outcome_matches_run(outcome: str, paused: bool) -> None:
         raise Rejected("outcome paused but run.json has no open pause")
 
 
-def _recomputed_judgment(run_dir: Path, profile: Path) -> tuple[dict | None, list[str]]:
-    """qa_judge rules on the run's own ledger + plan.yml + pinned profile (same as qa_publish_plan)."""
-    checked = checked_ledger(run_dir / LEDGER_FILE, run_dir)
-    if checked.report.errors:
-        return None, [f"/{LEDGER_FILE} rejected: {error}" for error in checked.report.errors]
-    if checked.plan is None:
-        return None, [f"/{PLAN_FILE}: required to recompute the judgment"]
-    try:
-        policy = load_policy(profile, Path.cwd())
-        return judge(checked.ledger, checked.plan, checked.report.blocked_reasons, policy), []
-    except AdherenceMissing as exc:
-        return None, [f"/{LEDGER_FILE}: adherence decision missing for {pair}" for pair in exc.pairs]
-
-
-def _judge_errors(run: dict, run_path: str, profile: Path) -> list[str]:
-    """Q7b proven only by qa-judgment.json of this run, equal to its recomputation, in state passed, or ended below
-    min_score with the human answer publish_anyway / publish_with_status (below_min_score pause; L1 has no such
-    answer: keep all). Loop blocked = verdict Blocked: outcome blocked, never success."""
-    run_dir = Path(run_path).parent
-    path = run_dir / JUDGMENT_FILE
-    if not path.is_file():
-        return [f"/{JUDGMENT_FILE}: missing beside run.json: Q7b not proven"]
-    judgment = read_json(path, JUDGMENT_FILE)
-    errors = load_schema(TEMPLATES / "qa-judgment.schema.json").validate(judgment)
-    if errors:
-        return [f"/{JUDGMENT_FILE}{error}" for error in errors]
-    if judgment["run_id"] != run["run_id"]:
-        return [f"/{JUDGMENT_FILE}: belongs to run {judgment['run_id']}, not {run['run_id']}"]
-    require_profile_pin(run, profile)
-    expected, errors = _recomputed_judgment(run_dir, profile)
-    if errors:
-        return errors
-    if expected != judgment:
-        return [f"/{JUDGMENT_FILE}: stale or edited (differs from recomputation): re-run qa_judge.py"]
-    state = judgment["loop"]["state"]
-    answers = [pause["answer"] for pause in run["pauses"] if pause["reason"] == "below_min_score"]
-    if state == LOOP_PASSED or (state == LOOP_ENDED and answers and answers[-1] in RELEASE_ANSWERS):
-        return []
-    if state == LOOP_BLOCKED:
-        return [f"/{JUDGMENT_FILE}: loop blocked (verdict Blocked, nothing a round can fix): use outcome blocked"]
-    return [f"/{JUDGMENT_FILE}: loop {state} without the human answer publish_anyway / publish_with_status: "
-            "Q7b not passed"]
-
-
-def _automation_errors(run: dict, run_dir: Path, profile: Path) -> list[str]:
-    """L3: Q8 selection / no-op skip equals its recomputation (plan.yml pinned by the judgment + ledger)."""
-    checked = checked_ledger(run_dir / LEDGER_FILE, run_dir)
-    runner_none = load_policy(profile, Path.cwd()).runner_none
-    return selection_problems(run.get("automation"), checked.plan, checked.ledger, runner_none)
-
-
 def _completion_errors(run: dict, level: str, run_path: str, profile: Path) -> list[str]:
     """Reasons `success` is not proven by run.json (empty = every gate of the level passed)."""
     states = {item["phase"]: item["state"] for item in run["phases"]}
@@ -309,15 +244,15 @@ def _completion_errors(run: dict, level: str, run_path: str, profile: Path) -> l
     errors.extend(
         f"/pauses/{index}: answered {pause['answer']}: run ended incomplete"
         for index, pause in enumerate(run["pauses"])
-        if pause["answer"] in _ENDING_ANSWERS
+        if pause["answer"] in ENDING_ANSWERS
     )
     final = required[-1]
     if run["phase"] != final:
         errors.append(f"/phase: {run['phase']} is not the final gate {final} for {level}")
-    judge_errors = _judge_errors(run, run_path, profile)
+    judge_errors = judge_gate_errors(run, Path(run_path).parent, profile)
     errors.extend(judge_errors)
     if level == AUTOMATION_LEVEL and not judge_errors:
-        errors.extend(_automation_errors(run, Path(run_path).parent, profile))
+        errors.extend(automation_errors(run, Path(run_path).parent, profile))
     outcome = (run.get("publication") or {}).get("outcome")
     if outcome is not None and outcome["evidence_upload"] not in _UPLOADED:
         errors.append(f"/publication/outcome: evidence_upload {outcome['evidence_upload']}: "
@@ -399,7 +334,7 @@ def main(argv: list[str] | None = None) -> int:
             raise InvalidInput(f"run: {exc}") from exc
         profile = Path(args.profile) if args.profile else None
         plan = build_plan(run, args.outcome, _load_policy(args.profile), args.run, profile)
-        write_json_atomic(run_dir / PLAN_FILE_NAME, plan.as_dict())  # qa_report.py render --cleanup-plan (L1)
+        write_json_atomic(run_dir / CLEANUP_PLAN_FILE, plan.as_dict())  # qa_report.py render --cleanup-plan (L1)
     except InvalidInput as exc:
         code, payload = EXIT_INVALID, {"ok": False, "errors": exc.errors}
     except SchemaLiteError as exc:
@@ -410,7 +345,7 @@ def main(argv: list[str] | None = None) -> int:
         code, payload = EXIT_INVALID, {"ok": False, "errors": [f"write failed: {exc.strerror or exc}"]}
     else:
         code, payload = EXIT_OK, plan.as_dict()
-        output.wrote = [str(run_dir / PLAN_FILE_NAME)]
+        output.wrote = [str(run_dir / CLEANUP_PLAN_FILE)]
     output.emit(payload)
     return code
 

@@ -15,12 +15,12 @@ Isolation `slot` only: env dedicated to this run. Shared env → MUST NOT seed o
 ## Steps (`provider: script`)
 
 1. `up --run <run_id> --ref <MR head commit>`. `mr: none` → ref = dev issue source branch when known, else skip `up`; verdict Blocked later.
-2. Validate output (`--check-env`); register `created_resources` in `run.json` **before** next call; `--check-run`.
+2. Validate output (`--check-env`); register each resource (`qa_run.py register`, `cleanup.md`) **before** next call.
 3. `health` → script checks.
 4. Profile `health_checks`, in order: `http` → resolve `{name}` from qa-env `urls`, GET, status = `expect`; `login` → one authentication via `auth.strategy` (credentials from `auth.credentials_env` / `credentials_file`, never printed); reuse session per `auth.session_check`. Unknown `{name}` → stall.
 5. `info` → `commit`. Compare with MR head commit (prefix match either way).
 6. Seed (`data.seed.kind`): `script` → `seed --prefix <data.run_prefix>`; `api` → agent calls product API `ref` with run-prefixed data; `none` → skip.
-7. Write `env.json`; `run.json.phase = Q5`.
+7. Write `env.json`; `qa_run.py phase --set Q5 --state passed` (re-checks `health: ok` + `commit_verified: true`).
 
 `provider: url`: skip 1–2 + `qa-env` calls; health = steps 3–4 against `environment.url`; commit = GET `version_url` (bare SHA or JSON `commit`); seed `api` only.
 
@@ -31,7 +31,7 @@ Isolation `slot` only: env dedicated to this run. Shared env → MUST NOT seed o
 | Script + profile checks all pass | healthy |
 | Env commit = MR commit | verified |
 | Env commit ≠ MR commit, but MR commit is an ancestor of it (monorepo import, merge commit inside the deployed history) | Run `python3 scripts/qa_commit_ancestry.py --run-dir <run_dir> --repo . --mr-commit <mr sha> --env-commit <env sha> --mr-file <path>...` (every MR changed file; read-only `git merge-base --is-ancestor`, `git rev-list --count`, `git log --name-only`; use the MR's merge commit as seen in the repo). Exit 0 writes `commit-ancestry.json` (`commits_ahead`, `retouched_files` = MR files changed again after MR commit); ledger gate treats commit as verified; `retouched_files` non-empty → verdict cap With reservations. `verdict.json` `commit.match` = `exact` / `ancestor`. Exit 2 → mismatch below. Ledger keeps the real, different SHAs |
-| Commit mismatch (no proof) / unreadable / `mr: none` | Gate fails, no retry (redeploy is not the agent's call). Stop execution; `env.json` + ledger `environment` record observed commit → `--check-ledger` `blocked_reasons` → verdict Blocked; Q10 outcome `blocked` |
+| Commit mismatch (no proof) / unreadable / `mr: none` | Gate fails, no retry (redeploy is not the agent's call). `qa_run.py phase --set Q5 --state failed`; stop execution; `env.json` + ledger skeleton (`qa_run.py init-ledger`) `environment` record observed commit, every scenario `blocked` → `--check-ledger` `blocked_reasons` → verdict Blocked; Q10 outcome `blocked` |
 | Health still failing after ENV retries | Whole run Blocked (see **Failures**) |
 
 **Build changed mid-run** (human says build/env changed after Q5): re-run this check (deployed commit + health) on demand. Match → continue. Mismatch → rules above. No automatic re-check later.
@@ -43,11 +43,11 @@ Isolation `slot` only: env dedicated to this run. Shared env → MUST NOT seed o
 | `provider` | `script` \| `url` |
 | `urls[]` | `{name, url}` from `up`/`info` (url: `[{name: app, url}]`) |
 | `commit`, `mr_commit`, `commit_verified` | Observed, expected, bool |
-| `health` | `ok` \| `failed` + `checks[]` (script + profile) |
+| `health`, `checks[]` | `ok` \| `failed`; script + profile check results |
 | `data[]` | `{entity, ref, data_source[, scenarios]}` seeded; `scenarios` (S-ids) = which failure cards show the ref (absent → every card) |
 | `attempts` | `{env_reset, reseed}` counters |
 
-Feeds ledger `environment {commit, url, health}`.
+Feeds ledger `environment {commit, url, health, resets}` (`qa_run.py init-ledger`: `urls[name=app]`, `attempts.env_reset`).
 
 ## Data cycle: prepare → test → discard
 

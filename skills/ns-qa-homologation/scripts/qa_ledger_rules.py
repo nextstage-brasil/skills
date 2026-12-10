@@ -46,7 +46,7 @@ _PLAN_FIELDS = ("lane", "type", "covers")  # scenario fields the ledger must kee
 _JUDGE_KEYS = ("judge_rounds", "adherence")  # Q7b records; never part of what the verdict judged
 _CRITERION_FIELDS = ("text", "source", "criticality")  # ledger criteria copy acceptance.yml on these
 # Reserved skeleton reason (execution-lanes.md): a scenario still carrying it never ran; Q6 is not closed.
-_PENDING_EXECUTION = "pending execution"
+PENDING_EXECUTION = "pending execution"  # skeleton not_run_reason (qa_scaffold.py); refused at the Q6 gate
 # Rules added by a skill version apply to runs created by it or later (run.json skill_version).
 _FAILURE_SINCE = "0.7.0"  # failed runs state what was observed
 _FINDING_RULES_SINCE = "0.8.0"  # finding class enum, PRODUCT finding class, severity floor
@@ -367,10 +367,10 @@ def _triage_consistency(ctx: _LedgerContext) -> list[str]:
 def _pending_execution(ctx: _LedgerContext) -> list[str]:
     """The ledger skeleton is not an execution: the reserved reason means Q6 never reached the scenario."""
     return [
-        f"/scenarios/{scenario['id']}: not_run_reason '{_PENDING_EXECUTION}' is the untouched skeleton: run the "
+        f"/scenarios/{scenario['id']}: not_run_reason '{PENDING_EXECUTION}' is the untouched skeleton: run the "
         "scenario, or record why it was not run (blocked_reason / another not_run_reason)"
         for scenario in ctx.scenarios
-        if scenario["status"] == "not_run" and scenario.get("not_run_reason", "").strip().lower() == _PENDING_EXECUTION
+        if scenario["status"] == "not_run" and scenario.get("not_run_reason", "").strip().lower() == PENDING_EXECUTION
     ]
 
 

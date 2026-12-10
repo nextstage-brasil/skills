@@ -32,6 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from qa_artifacts import (  # noqa: E402
     ACCEPTANCE_FILE,
+    ENV_FILE,
     JUDGMENT_FILE,
     LEDGER_FILE,
     PLAN_FILE,
@@ -59,7 +60,6 @@ EXIT_OK = 0
 EXIT_REJECTED = 2
 EXIT_INVALID = 3
 REPORT_FILE = "report.md"
-ENV_FILE = "env.json"
 ANCESTRY_FILE = "commit-ancestry.json"
 
 

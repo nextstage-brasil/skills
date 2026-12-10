@@ -4,7 +4,7 @@ Remove what this run created, only on full success, only from `run.json.created_
 
 ## Registration (every phase)
 
-Resource created → append to `run.json.created_resources` **at creation**, before next step: `{kind, id, created_at, created_by_phase, via}` (+ `repo_root` for an agent worktree); then `qa_gate.py --check-run <run.json>` (exit 2 → stall). Not registered = never deleted.
+Resource created → `python3 scripts/qa_run.py register --run-dir <run_dir> --kind <k> --id <id> --via <qa-env|agent> [--repo-root <path>]` **at creation**, before next step: appends `{kind, id, created_at, created_by_phase, via}` (+ `repo_root` for an agent worktree) to `run.json.created_resources` under `--check-run` rules (exit 2 → stall). Not registered = never deleted.
 
 | `kind` | Typical creator | `via` |
 | ------ | --------------- | ----- |

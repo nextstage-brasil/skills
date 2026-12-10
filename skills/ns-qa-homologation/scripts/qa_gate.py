@@ -40,22 +40,16 @@ if sys.version_info < MIN_PYTHON:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from qa_artifacts import (  # noqa: E402
-    ACCEPTANCE_FILE,
-    CARD_FIELDS_SINCE,
-    PLAN_FILE,
     RUN_FILE,
     VERDICT_FILE,
     checked_ledger,
+    checked_plan,
     read_json,
-    read_yaml,
     require_profile_pin,
-    run_created_since,
 )
 from qa_common import InvalidInput, Rejected, utc_timestamp, write_json_atomic  # noqa: E402
 from qa_env_rules import check_env_output  # noqa: E402
-from qa_issue_lines import ISSUE_LINES_FILE, ISSUE_LINES_SINCE, rederive  # noqa: E402
 from qa_output import Output, add_verbose  # noqa: E402
-from qa_plan_rules import check_plan  # noqa: E402
 from qa_policy import load_policy  # noqa: E402
 from qa_profile_rules import check_profile  # noqa: E402
 from qa_resume import NO_MR, SUPERSEDED, decide, mark_superseded  # noqa: E402
@@ -89,31 +83,8 @@ def _run_profile(args: argparse.Namespace) -> tuple[int, dict]:
     return (EXIT_OK if not report.errors else EXIT_INVALID), report.as_dict()
 
 
-def _issue_lines(run_dir: Path) -> tuple[dict | None, list[str]]:
-    """issue-lines.json re-derived from its description (required for runs created by 0.8.0+; optional before)."""
-    path = run_dir / ISSUE_LINES_FILE
-    if not path.exists():
-        required = run_created_since(run_dir, ISSUE_LINES_SINCE)
-        return None, ([f"{ISSUE_LINES_FILE} missing: run qa_issue_lines.py at Q1 (issue criteria lines)"]
-                      if required else [])
-    data = read_json(path, ISSUE_LINES_FILE)
-    errors = [f"{ISSUE_LINES_FILE} {error}" for error in load_schema(TEMPLATES / "qa-issue-lines.schema.json").validate(data)]
-    errors = errors or rederive(run_dir, data)
-    return (None, errors) if errors else (data, [])
-
-
 def _run_plan(args: argparse.Namespace) -> tuple[int, dict]:
-    run_dir = Path(args.check_plan)
-    issue_lines, line_errors = _issue_lines(run_dir)
-    report = check_plan(
-        read_yaml(run_dir / ACCEPTANCE_FILE),
-        read_yaml(run_dir / PLAN_FILE),
-        load_schema(TEMPLATES / "qa-acceptance.schema.json"),
-        load_schema(TEMPLATES / "qa-plan.schema.json"),
-        require_card_fields=run_created_since(run_dir, CARD_FIELDS_SINCE),
-        issue_lines=issue_lines,
-    )
-    report.errors[:0] = line_errors
+    report = checked_plan(Path(args.check_plan))
     return (EXIT_OK if not report.errors else EXIT_REJECTED), report.as_dict()
 
 

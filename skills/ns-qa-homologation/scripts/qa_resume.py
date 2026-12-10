@@ -32,7 +32,7 @@ class ResumeDecision:
         return {"action": self.action, "reason": self.reason, "next_phase": self.next_phase}
 
 
-_ORDER = ("Q0", "Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q7b", "Q8", "Q9", "Q10")
+PHASE_ORDER = ("Q0", "Q1", "Q2", "Q3", "Q4", "Q5", "Q6", "Q7", "Q7b", "Q8", "Q9", "Q10")
 
 
 def phase_passed(run: dict, phase: str) -> bool:
@@ -47,8 +47,8 @@ def is_done(run: dict) -> bool:
 def _next_phase(run: dict) -> str:
     """Phase after the last passed gate (Q10 retried until it passes)."""
     if run["phase"] is None:
-        return _ORDER[0]
-    return _ORDER[min(_ORDER.index(run["phase"]) + 1, len(_ORDER) - 1)]
+        return PHASE_ORDER[0]
+    return PHASE_ORDER[min(PHASE_ORDER.index(run["phase"]) + 1, len(PHASE_ORDER) - 1)]
 
 
 def _same_head(left: str, right: str) -> bool:

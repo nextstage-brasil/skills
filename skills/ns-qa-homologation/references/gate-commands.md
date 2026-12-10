@@ -1,0 +1,34 @@
+# Gate commands
+
+Every script of `scripts/` (stdlib; shared parser `qa_yaml_lite.py`, schemas in `../templates/`). Cards (`phases/<Qn>.md`) name the command; this table = arguments + exit codes. Read on exit 2/3 or unknown flag. Row without script = `scripts/qa_gate.py` mode.
+
+Every script prints one compact JSON line (`ok`, `wrote`, `summary`; failure: first 10 `errors` + `error_count` + `errors_file`); `--verbose` → full JSON.
+
+| Mode | Command | Exit |
+| ---- | ------- | ---- |
+| Next step | `scripts/qa_run.py next --run-dir <dir> [--profile <md>]` | 0 `step`: `action` (phase / wait / report / done / new_run), `phase`, `card`, `gate` argv (run paths filled), `record`, Q10 `outcome` when run.json decides it; 2 run rejected |
+| Phase record | `scripts/qa_run.py phase --run-dir <dir> --profile <md> --set Qn --state passed\|running\|failed\|skipped [--note <text>]` | 0 run.json updated (`passed` re-runs that phase's gate; `skipped`: Q8 only); 2 gate not holding, phase not at effective level, earlier phase not passed (Q10 exempt), run rules; 3 unreadable / invalid profile |
+| Register | `scripts/qa_run.py register --run-dir <dir> --kind <k> --id <id> --via qa-env\|agent [--repo-root <path>] [--phase Qn]` | 0 `created_resources` entry appended (default phase = next phase); 2 run rules (run-owned id, kind/via, duplicate) |
+| Ledger skeleton (Q6) | `scripts/qa_run.py init-ledger --run-dir <dir> [--url-name app] [--browser-tool <id\|none> [--tool-missing <cap>]...]` | 0 `qa-ledger.json` written; 2 exists, no `mr` pin, browser scenario without `--browser-tool`, env.json without url / commit / health, schema; 3 unreadable |
+| Diff plan (Q3) | `scripts/qa_run.py diff-plan --run-dir <dir> --base <ref> --head <sha> [--repo .] [--max-lines 300]` | 0 `diff-plan.json` + `argv_prefix`, `review[]` (`path`, `lines`, `cut`), `skipped[]` (lockfile / generated / test / binary); 2 commit not local (fetch, or MCP diffs); 3 bad ref / git error |
+| Profile | `--check-profile <profile.md> [--repo .]` | 0 valid; 3 invalid |
+| Plan (L0) | `--check-plan <run_dir>` | 0 consistent; 2 rejected; 3 missing/unparseable |
+| Issue lines (Q1) | `scripts/qa_issue_lines.py --run-dir <dir> --description <file in run dir>` | 0 `issue-lines.json` written; 2 refused (path, symlink); 3 unreadable |
+| Verdict (Q7) | `--verdict <qa-ledger.json> --profile <md> [--evidence-dir <dir>]` | 0 `verdict.json` written; 2 ledger rejected; 3 unreadable / invalid profile / no `--profile` |
+| Report | `scripts/qa_report.py render\|check --run-dir <dir> --profile <md> [--cleanup-plan <json>]` | 0 rendered / matches; 2 refused (gate, stale, slot rule, edited outside slots); 3 unreadable |
+| Judge (Q7b) | `scripts/qa_judge.py --run-dir <dir> --profile <md> [--record-round [--added <item>]...]` | 0 judged; 2 ledger rejected / adherence missing / rounds inconsistent; 3 unreadable |
+| Publication (Q9) | `scripts/qa_publish_plan.py preview\|approval\|payload\|status-check\|record --run-dir <dir> --profile <md> ...` | 0 done; 2 refused (level, gate, stale, score, approval, hash); 3 unreadable |
+| Ledger | `--check-ledger <qa-ledger.json> [--evidence-dir <dir>]` | 0 consistent (may report `blocked: true`); 2 rejected; 3 unreadable |
+| Run manifest | `--check-run <run.json>` | 0 consistent (may report `paused: true`); 2 rejected; 3 unreadable |
+| Resume | `--check-resume <run.json> --mr-head <sha\|none>` | 0 `action` resume / superseded (marks run.json) / done; 2 run rejected; 3 bad input |
+| qa-env output | `--check-env <output.json> [--run-id <id>]` | 0 contract kept; 2/3 → stall |
+| Commit ancestry (Q5) | `scripts/qa_commit_ancestry.py --run-dir <dir> --repo . --mr-commit <sha> --env-commit <sha> [--mr-file <path>]...` (`--mr-file` required when env ahead) | 0 mr commit is env commit or its ancestor (writes `commit-ancestry.json`: `commits_ahead`, `retouched_files`); 2 not an ancestor / unknown commit; 3 invalid input |
+| Cleanup plan | `scripts/qa_cleanup_plan.py --run <run.json> --outcome <o> [--profile <md>]` (`--profile` required for `success`: Q7b recomputed) | 0 plan written to `cleanup-plan.json` (`argv` per step; executes nothing); 2 run rejected / outcome unproven; 3 unreadable / invalid profile |
+| Runner round | `scripts/qa_runner.py command --run-dir <dir> --profile <md> --spec <path>... [--reused <path>]... [--phase Q6\|Q8]` | 0 manifest written + argv (never executed) + `log` (`raw/runner-<dir>-run-<n>.log`); 2 refused (lint, worktree base/moved, target URL); 3 unreadable / usage |
+| JUnit merge | `scripts/junit_to_ledger.py --ledger <ledger> --junit results/<round>/ [--change S-n=<c>]... [--dry-run]` | 0 merged; 2 refused (unsafe path/XML, nothing mapped, re-merge, partial round, copied report, no manifest / other URL / other E2E commit, spec change ≠ `--change`, triage break); 3 unreadable |
+| Triage | `scripts/qa_triage.py --ledger <ledger> --scenario S-<n>` | 0 decision (writes nothing); 2 history breaks protocol; 3 bad input |
+| Evidence | `scripts/qa_evidence.py add\|verify\|index ...` (`--kind assertion` = assertion record) | 0 done; 2 refused (name, symlink, content, record shape, PII/capture rule, unreferenced, hash); 3 unreadable |
+| Automation (Q8) | `scripts/qa_automation.py plan\|specs\|record-run\|record-review\|commit\|record-commit\|record-push\|record-mr\|status --run-dir <dir> --profile <md>` | 0 done (argv printed, never executed); 2 refused (level, order, branch, spec change, worktree ≠ declared files, round, unstable, review, sha/url, `mr.md` edited, MR marker); 3 unreadable / usage |
+| E2E lint (Q8) | `scripts/lint_e2e_antipatterns.py --root <worktree> [--config <json>] [--forbid-spec-intercepts] <spec>...` | 0 clean; 2 findings (file:line); 3 bad input |
+
+Exit **1 never used** (unlike `ns-judge`, where 1 = skip). Exit 2 → fix artifact per `errors`, re-run (`--check-env`: stall instead). Ledger contract: `../templates/qa-ledger.schema.json`; `mr: null`, commit mismatch, unhealthy env, ENV exhausted → `blocked_reasons`, not schema failure. `--check-ledger` also replays each scenario `history` (status/triage must match), re-reads each runner run's own JUnit `source` (same outcome; one run per round), 0.9.0+ round binding (`runner-rounds.md`), assertion records + cross-check (`failure-triage.md`), matches `plan.yml` (ids, lane, type, covers; required after Q4 passed), lane evidence, evidence layout, `adherence` pairs, `judge_rounds` chain.

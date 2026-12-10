@@ -8,15 +8,15 @@ All subcommands: `--run-dir <run_dir> --profile docs/context/qa-profile.md [--re
 
 | # | Subcommand | Agent then |
 | - | ---------- | ---------- |
-| 1 | `plan [--title "<dev issue title>"]` | Skip → `run.json` Q8 `skipped` (note = reason) → Q9. Else run `argv` (fetch base, `switch -c` branch from `<remote>/<base>`) |
+| 1 | `plan [--title "<dev issue title>"]` | Skip → `qa_run.py phase --set Q8 --state skipped --note <reason>` → Q9. Else run `argv` (fetch base, `switch -c` branch from `<remote>/<base>`) |
 | 2 | Author specs (below) in run-owned E2E worktree | — |
 | 3 | `specs --spec <path>...` (relative to worktree; in-repo layout: under `<e2e_root>/`, e.g. `e2e-tests/cypress/e2e/x.cy.js`): every new/changed file (specs + helpers, commands, support registration) | Re-run after any edit: new spec set, stability restarts |
-| 4 | `qa_runner.py command --phase Q8 --spec <spec>...` → run argv → `record-run --junit automation/run-<k>/` (`runner-rounds.md`) | Repeat until `stability.stable`; each report must differ in content (comments/whitespace ignored) |
+| 4 | `qa_runner.py command --phase Q8 --spec <spec>...` → run argv (console → printed `log`) → `record-run --junit automation/run-<k>/` (`runner-rounds.md`) | Repeat until `stability.stable`; each report must differ in content (comments/whitespace ignored) |
 | 5 | `lint_e2e_antipatterns.py` + reviewer (below); `record-review --verdict <V> --score <S>` | Rejected → fix → step 3 |
 | 6 | `commit --subject "<text in commit_language>"` | Run `argv` (`add`, `commit -- <specs>`) |
 | 7 | `record-commit --sha <git rev-parse HEAD>` | Run push `argv` |
 | 8 | `record-push` | MCP MR (below) |
-| 9 | `record-mr --iid <n> --url <web_url> --mr-description <file>` (description read back from GitLab) | `run.json` Q8 `passed`, `phase: Q8` → Q9 |
+| 9 | `record-mr --iid <n> --url <web_url> --mr-description <file>` (description read back from GitLab) | `qa_run.py phase --set Q8 --state passed` → Q9 |
 
 `status` = read-only state + next step (resume).
 
@@ -42,7 +42,7 @@ Q8 `skipped` valid only when `skip_reason` + `excluded` equal the recomputation 
 
 Outside homologation nothing changes. Q6 specs in worktree reused. Tags `@<iid>:S-n` + `@<iid>:AC-n` in title (before 0.9.0: `@S-n` + `@AC-n`). Never weaken assertion, add retries, fixed wait, `force`.
 
-Worktree: exactly one `run.json` resource `kind: worktree`, `via: agent`, `repo_root = execution.e2e_root` (Q6) or `repo_root = .` when `e2e_root` is a folder of the product repo (monorepo layout: `id` relative to the project root, `git -C . worktree add .worktrees/qa-<run_id>-e2e`; both layouts registered = refused); on disk a linked git worktree (regular `.git` file, no symlink). Emitted `git -C` path is absolute. None (Q6 reused every spec) → `git -C <e2e_root> worktree add .worktrees/qa-<run_id>-e2e`, register (`created_by_phase: Q8`), `--check-run`, then `plan`.
+Worktree: exactly one `run.json` resource `kind: worktree`, `via: agent`, `repo_root = execution.e2e_root` (Q6) or `repo_root = .` when `e2e_root` is a folder of the product repo (monorepo layout: `id` relative to the project root, `git -C . worktree add .worktrees/qa-<run_id>-e2e`; both layouts registered = refused); on disk a linked git worktree (regular `.git` file, no symlink). Emitted `git -C` path is absolute. None (Q6 reused every spec) → `git -C <e2e_root> worktree add .worktrees/qa-<run_id>-e2e`, `qa_run.py register --phase Q8`, then `plan`.
 
 ## Stability
 

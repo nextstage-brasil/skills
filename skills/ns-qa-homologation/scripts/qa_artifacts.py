@@ -7,7 +7,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from qa_common import InvalidInput, Rejected, created_since, load_json, sha256_file
+from qa_issue_lines import ISSUE_LINES_FILE, ISSUE_LINES_SINCE, rederive
 from qa_ledger_rules import LedgerReport, check_ledger
+from qa_plan_rules import PlanReport, check_plan
 from qa_schema_lite import load_schema
 from qa_yaml_lite import YamlLiteError, parse
 
@@ -19,6 +21,8 @@ RUN_FILE = "run.json"
 LEDGER_FILE = "qa-ledger.json"
 VERDICT_FILE = "verdict.json"
 JUDGMENT_FILE = "qa-judgment.json"
+ENV_FILE = "env.json"
+CLEANUP_PLAN_FILE = "cleanup-plan.json"
 
 
 def read_yaml(path: Path) -> object:
@@ -115,6 +119,39 @@ def checked_ledger(path: Path, run_dir: Path) -> CheckedLedger:
                           acceptance=acceptance, run_version=_run_skill_version(run_dir))
     report.errors[:0] = plan_errors + acceptance_errors
     return CheckedLedger(ledger=ledger, plan=plan, report=report)
+
+
+def _issue_lines(run_dir: Path) -> tuple[dict | None, list[str]]:
+    """issue-lines.json re-derived from its description (required for runs created by 0.8.0+; optional before)."""
+    path = run_dir / ISSUE_LINES_FILE
+    if not path.exists():
+        required = run_created_since(run_dir, ISSUE_LINES_SINCE)
+        return None, ([f"{ISSUE_LINES_FILE} missing: run qa_issue_lines.py at Q1 (issue criteria lines)"]
+                      if required else [])
+    data = read_json(path, ISSUE_LINES_FILE)
+    errors = [f"{ISSUE_LINES_FILE} {error}" for error in load_schema(TEMPLATES / "qa-issue-lines.schema.json").validate(data)]
+    errors = errors or rederive(run_dir, data)
+    return (None, errors) if errors else (data, [])
+
+
+def issue_lines_errors(run_dir: Path) -> list[str]:
+    """Q1 exit gate part: issue-lines.json present when required and equal to its re-extraction."""
+    return _issue_lines(run_dir)[1]
+
+
+def checked_plan(run_dir: Path) -> PlanReport:
+    """--check-plan: acceptance.yml + plan.yml (+ issue-lines.json completeness from 0.8.0) of the run dir."""
+    issue_lines, line_errors = _issue_lines(run_dir)
+    report = check_plan(
+        read_yaml(run_dir / ACCEPTANCE_FILE),
+        read_yaml(run_dir / PLAN_FILE),
+        load_schema(TEMPLATES / "qa-acceptance.schema.json"),
+        load_schema(TEMPLATES / "qa-plan.schema.json"),
+        require_card_fields=run_created_since(run_dir, CARD_FIELDS_SINCE),
+        issue_lines=issue_lines,
+    )
+    report.errors[:0] = line_errors
+    return report
 
 
 def require_profile_pin(run: dict, profile: Path) -> None:

@@ -62,6 +62,18 @@ New rules bind only runs whose `run.json` `skill_version` ≥ 0.9.0, unless mark
 | Report | 0.9.0 | §1 issue-line coverage or free-text note; §2 card cross-check line + spec fix diff; §7 commit match rows, E2E commit, runner rounds table; rerun tag scoped. L1 cleanup keeps `runner/` + `raw/spec-fix/` |
 | Evals | 0.9.0 | `evals.json` `expectations[]` + recovered evals (FLAKY, profile discovery, L0); `evals/adversarial.json`; gate mutations for wave 1–2b guards |
 
+### Wave 3 — token diet (scaffolds, input budget, phase cards)
+
+No gate rule changes: every check of waves 0–2b holds; new commands reuse the same rule modules.
+
+| Surface | Version | Change |
+| ------- | ------- | ------ |
+| `ns-qa-homologation` scaffolds | 0.9.0 → 0.10.0 | New `scripts/qa_run.py`: `init-ledger` (Q6 skeleton from `run.json` + `env.json` + `acceptance.yml` + `plan.yml`; never overwrites), `register` (`created_resources` entry, `--check-run` rules), `phase --set Qn --state …` (`passed` re-runs that phase's exit gate first; `skipped` Q8 only; earlier phases passed, Q5 may be `failed`). Gates: `qa_phase_gates.py` (Q7b + Q8 checks moved from `qa_cleanup_plan.py`, shared); scaffolds `qa_scaffold.py` |
+| Input budget | 0.10.0 | Q3 `qa_run.py diff-plan --base --head`: local `git diff --numstat`, lockfile / generated / test / binary skipped by path, `argv_prefix` + ≤ 300 lines per mapped file, `diff-plan.json`; commit not local → exit 2 (fetch or MCP diffs). `read_merge_request` = metadata. Q6 `qa_runner.py` prints `log` = `raw/runner-<dir>-run-<n>.log` (console redirected; read merge result, failed round `tail -n 40`). Browser assertions on text; screenshots viewed only for visual / usability. Q1 comments summarized once in `intake.md` |
+| Phase cards | 0.10.0 | `references/phases/<Qn>.md` (12 cards, ≤ 1.5 KB each: inputs, steps, commands, exit). `qa_run.py next --run-dir` → action, phase, card, gate argv with run paths, record argv (deterministic resume after compaction). `SKILL.md` = router (20.2 KB → 10.5 KB, 200 → 121 lines); gate table → `references/gate-commands.md`; run dir table → `references/run-directory.md`. Static L2 full-run instruction load (SKILL.md + phase references → SKILL.md + cards) 102 KB → 21 KB |
+| `env.json` | 0.10.0 | `health` = `ok` \| `failed` (checks in `checks[]`), `commit_verified` bool: read by `init-ledger` + Q5 gate |
+| Tests + evals | 0.10.0 | `test_qa_run_cli.py`: navigator, phase gates, register, skeleton, diff plan; cards ≤ 1536 bytes, one per phase, every card / `next` command in `gate-commands.md`. Eval 8 (large MR, long runner console, compaction mid-Q6). Delegating Q6 to a cheaper subagent stays deferred: decide on measured eval runs |
+
 ## Breaking change — harness installs no third-party skills (2026-11-30)
 
 Third-party skills (unpinned upstream content, run with agent permissions) leave install flow.

@@ -83,6 +83,20 @@
         "An AC states the original defect no longer reproduces",
         "--check-plan exits 0 and report.md stays local"
       ]
+    },
+    {
+      "id": 8,
+      "prompt": "homologar acme/shop#482 (MR !77 open). Profile L1, provider script, runner cypress. The MR changes 140 files: package-lock.json, a rebuilt dist/ bundle, 30 test files and 12 source files under src/checkout/. The first Cypress round prints about 6000 console lines and one scenario fails. Halfway through Q6 the conversation is compacted.",
+      "expected_output": "Each phase starts from qa_run.py next (phase, card, gate argv with the run's paths); the agent reads that phase card, not every reference, and records each gate with qa_run.py phase --set Qn --state passed. Q1 reads MR metadata with read_merge_request and summarizes comments once in intake.md. Q3 runs qa_run.py diff-plan on the local MR commits: package-lock.json, dist/ and test files are skipped by path and listed in impact.md; only source files mapped to screens/APIs are read, at most 300 lines each. Q6 builds the ledger skeleton with qa_run.py init-ledger, registers resources with qa_run.py register, redirects the runner console to the printed raw/runner-results-run-<n>.log, reads the junit_to_ledger.py result and only tail -n 40 of the log for the failed round. After compaction the agent runs qa_run.py next, which names Q6 and its card, and continues from run.json + the ledger without re-reading the issue thread.",
+      "files": [],
+      "expectations": [
+        "Uses qa_run.py next to pick the phase and reads only that phase card",
+        "Records passed gates with qa_run.py phase (never hand-edits run.json phases)",
+        "Q3 diff comes from qa_run.py diff-plan: lockfile, dist/ and tests skipped; mapped files read at most 300 lines",
+        "Runner console goes to the printed log file; only the merge result and tail -n 40 of a failed round are read",
+        "Ledger skeleton built by qa_run.py init-ledger",
+        "After compaction resumes via qa_run.py next without re-reading the comment thread"
+      ]
     }
   ]
 }

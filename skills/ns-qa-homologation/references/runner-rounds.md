@@ -14,9 +14,11 @@ One round = one runner invocation. Script builds command; agent runs it; merge b
 | Lint | `lint_e2e_antipatterns.py` rules. New/adjusted spec: any finding refuses round (class TEST: fix spec). Reused spec: findings = warnings, except `in-spec-retries` / `expected-failure` (always refuse) |
 | Snapshot | each spec copied to `raw/specs/<dir>-run-<n>/<path>` (spec fix diff source) |
 | Manifest | `runner/<dir>-run-<n>.json` (`../templates/qa-round.schema.json`): round folder, runner, base URL, E2E commit, specs + sha256 + `reused` + `assertions` (`ok` / `missing`), lint, argv, env |
-| Output | `argv`, `cwd`, `env`: retries 0, base URL, JUnit into `<dir>/run-<n>/`, screenshots/videos into `raw/<dir>-run-<n>/`, `QA_RUN_ID` + `QA_DATA_PREFIX` |
+| Output | `argv`, `cwd`, `env`: retries 0, base URL, JUnit into `<dir>/run-<n>/`, screenshots/videos into `raw/<dir>-run-<n>/`, `QA_RUN_ID` + `QA_DATA_PREFIX`; `log` = `raw/runner-<dir>-run-<n>.log` |
 
 `<dir>` = `results` (Q6) / `automation` (Q8). Executes nothing except read-only git.
+
+**Console budget:** run argv with stdout + stderr redirected to `log` (beside the round's raw folder: runner may wipe that folder). Never read log whole: merge result first; failed round → `tail -n 40 <log>`.
 
 ## Lint rules guarding results
 

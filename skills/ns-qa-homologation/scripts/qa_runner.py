@@ -6,7 +6,9 @@ One round = one runner invocation. `command` lints the specs (new/adjusted: clea
 result rules in-spec-retries / expected-failure, which always block), snapshots them, checks the E2E worktree
 (created from <remote>/<base>, same HEAD every round), and writes RUN_DIR/runner/<dir>-<round>.json before
 printing the argv: retries 0, base URL = the run environment (env.json), JUnit reports into the round folder,
-screenshots/videos under raw/, run id + data prefix in the environment (references/runner-rounds.md).
+screenshots/videos under raw/, run id + data prefix in the environment (references/runner-rounds.md). The agent
+redirects the runner console into raw/runner-<dir>-run-<n>.log (`log`) and reads only the merge result, plus its
+last 40 lines when the round failed.
 
 Usage:
   qa_runner.py command --run-dir RUN_DIR --profile PROFILE_MD [--repo .] --spec PATH... [--reused PATH]...
@@ -38,7 +40,7 @@ if sys.version_info < MIN_PYTHON:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lint_e2e_antipatterns import CONFIG_NAME, RESULT_RULES, LintInputError, lint_files, load_config  # noqa: E402
-from qa_artifacts import LEDGER_FILE, RUN_FILE, TEMPLATES, read_json, require_profile_pin  # noqa: E402
+from qa_artifacts import ENV_FILE, LEDGER_FILE, RUN_FILE, TEMPLATES, read_json, require_profile_pin  # noqa: E402
 from qa_automation_rules import repo_path_problem  # noqa: E402
 from qa_common import InvalidInput, Rejected, sha256_file, utc_timestamp, write_json_atomic  # noqa: E402
 from qa_output import Output, add_verbose  # noqa: E402
@@ -51,7 +53,7 @@ from qa_worktree import E2EWorktree, rev_parse  # noqa: E402
 EXIT_OK = 0
 EXIT_REJECTED = 2
 EXIT_INVALID = 3
-ENV_FILE = "env.json"
+LOG_TAIL_LINES = 40
 DEFAULT_REMOTE = "origin"
 _PHASE_LEVELS = {"Q6": ("L1", "L2", "L3"), "Q8": ("L3",)}
 _ROUND = re.compile(r"^run-([0-9]{1,6})(?:\.xml|\.json)?$")
@@ -245,13 +247,17 @@ def command(args: argparse.Namespace) -> dict:
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
     results.mkdir(parents=True, exist_ok=False)
+    (inputs.run_dir / "raw").mkdir(exist_ok=True)  # the runner log goes there before the runner creates anything
     (inputs.run_dir / MANIFEST_DIR).mkdir(exist_ok=True)
     write_json_atomic(inputs.run_dir / manifest_relative(source), manifest)
     merge = (f"junit_to_ledger.py --junit {source}" if args.phase == "Q6"
              else f"qa_automation.py record-run --junit {source}")
+    log = f"raw/runner-{round_key(source)}.log"  # beside the round's raw folder: the runner may wipe that folder
     return {"round": name, "results": source, "manifest": manifest_relative(source), "cwd": str(e2e_dir),
             "argv": argv, "env": env, "base_url": base_url, "e2e_commit": commit, "specs": specs,
-            "warnings": lint["warnings"], "next": f"run argv in cwd with env, then {merge}"}
+            "warnings": lint["warnings"], "log": log,
+            "next": f"run argv in cwd with env, stdout + stderr into {log} (never read whole), then {merge}; "
+                    f"failed round: tail -n {LOG_TAIL_LINES} {log}"}
 
 
 class _Parser(argparse.ArgumentParser):
@@ -292,7 +298,7 @@ def main(argv: list[str] | None = None) -> int:
         code, payload = EXIT_INVALID, {"ok": False, "errors": [f"write failed: {exc.strerror or exc}"]}
     if payload.get("manifest"):
         output.wrote = [str(Path(args.run_dir) / payload["manifest"])]
-        output.summary = {key: payload[key] for key in ("round", "results", "argv", "env", "cwd", "warnings")}
+        output.summary = {key: payload[key] for key in ("round", "results", "argv", "env", "cwd", "log", "warnings")}
     output.emit(payload)
     return code
 

@@ -6,7 +6,7 @@ Deterministic verdict of **product** behavior from ledger evidence. Own 4-level 
 
 `python3 scripts/qa_gate.py --verdict <run_dir>/qa-ledger.json --profile docs/context/qa-profile.md [--repo .]`
 
-Ledger first passes `--check-ledger` rules (incl. `plan.yml`); any error → exit 2 (`ledger rejected: …`), no file. `run.json` beside ledger → must be valid and pin the profile (`profile_sha256`), else exit 2. Exit 0 → `<run_dir>/verdict.json` (`../templates/qa-verdict.schema.json`) + same JSON on stdout. `--profile` missing → exit 3. Then `run.json`: Q7 `passed`.
+Ledger first passes `--check-ledger` rules (incl. `plan.yml`); any error → exit 2 (`ledger rejected: …`), no file. `run.json` beside ledger → must be valid and pin the profile (`profile_sha256`), else exit 2. Exit 0 → `<run_dir>/verdict.json` (`../templates/qa-verdict.schema.json`); stdout = verdict + confidence (`--verbose`: whole file). `--profile` missing → exit 3. Then `qa_run.py phase --set Q7 --state passed` (file = recomputation).
 
 ## Criterion status
 
