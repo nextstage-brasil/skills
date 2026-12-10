@@ -255,6 +255,9 @@ class _Context:
 
     def require_unpublished(self) -> None:
         """Published = final (idempotent re-run of Q9 does nothing); offline may be retried once MCP is back."""
+        if "superseded" in self.run:
+            raise Rejected("run superseded (the delivery changed after Q1): it never publishes; homologate the new "
+                           "delivery in a new run")
         publication = self.publication()
         if publication["outcome"] is not None and publication["outcome"]["state"] == "published":
             raise Rejected("publication already recorded (published): nothing to do")

@@ -9,21 +9,25 @@ validated before create_merge_request; the MR is recorded in run.json (reference
 Usage (every subcommand: --run-dir RUN_DIR --profile PROFILE_MD [--repo .]):
   plan [--title TEXT]          select scenarios / record skip; branch name + fetch/switch argv
   specs --spec PATH...         declare the spec set (relative to the E2E worktree); hashes it
-  record-run --junit automation/<name>.xml
-                               one explicit runner run (retries 0) on the declared spec set
+  record-run --junit automation/<round>/ | automation/<name>.xml
+                               one explicit runner round (retries 0) on the declared spec set; runs created by
+                               0.9.0+: the round folder of a qa_runner.py command --phase Q8 manifest
   record-review --verdict V --score S
                                V = Approved | Rejected | Blocked; lint runs in-process; max 3 rounds
   commit --subject TEXT        stable + approved spec set -> add/commit argv (message: prefix + subject)
   record-commit --sha SHA      -> push argv
   record-push                  branch pushed -> MR title + description (RUN_DIR/automation/mr.md)
-  record-mr --iid N --url URL  MR created from that description (or found by source branch)
+  record-mr --iid N --url URL --mr-description FILE
+                               MR created from that description (or found by source branch); FILE = description
+                               read back from GitLab: this run's marker, never another run's
   status                       read-only state + next step
 
 Exit codes (1 never returned by design):
   0  done
   2  refused: level not L3, gate order (Q7b not passed, Q8 already terminal, publication started),
      no worktree, branch base/protected/invalid, spec changed, run not mapped or recorded twice,
-     unstable, review not approved / rounds exhausted, bad sha / url, mr.md edited
+     unstable, review not approved / rounds exhausted, bad sha / url, mr.md edited; runs created by 0.9.0+:
+     worktree changes other than the declared specs, deleted file, round without its Q8 manifest
   3  invalid input: unreadable/unparseable file, invalid profile, bad usage, lint input
 """
 
@@ -58,19 +62,17 @@ from qa_artifacts import (  # noqa: E402
 )
 from qa_automation_rules import (  # noqa: E402
     AUTOMATION_LEVEL,
-    IN_REPO_ROOT,
     MAX_REVIEW_ROUNDS,
     REPORT_DIR,
-    REPORT_PATH,
     REVIEW_VERDICTS,
     AutomationError,
     GitCommands,
     approving_review,
     author_identity,
     commit_message,
+    mr_marker_problem,
     mr_text,
     mr_url_problem,
-    normalize_repo_path,
     phase_state,
     repo_path_problem,
     review_problem,
@@ -85,14 +87,26 @@ from qa_common import (  # noqa: E402
     InvalidInput,
     Rejected,
     canonical_sha256,
+    created_since,
     sha256_file,
     utc_timestamp,
     write_json_atomic,
     write_text_atomic,
 )
-from qa_junit_rules import map_cases, parse_junit, read_safe_xml, report_fingerprint, resolve_report, scenario_outcome  # noqa: E402
+from qa_junit_rules import TagScope, map_cases, parse_reports, scenario_outcome  # noqa: E402
+from qa_junit_sets import (  # noqa: E402
+    check_listed,
+    copies,
+    fingerprints,
+    read_set,
+    resolve_set,
+    set_fingerprint,
+    source_from_args,
+)
 from qa_policy import AutomationPolicy, load_automation_policy  # noqa: E402
 from qa_run_rules import check_run  # noqa: E402
+from qa_rounds import ROUNDS_SINCE, load_manifest, manifest_relative  # noqa: E402
+from qa_worktree import E2EWorktree, changed_paths  # noqa: E402
 from qa_schema_lite import SchemaLiteError, load_schema  # noqa: E402
 
 EXIT_OK = 0
@@ -137,52 +151,44 @@ class _Context:
             raise Rejected(f"commit {automation['commit']} recorded: spec set, runs and reviews are final")
         return automation
 
+    @property
+    def e2e(self) -> E2EWorktree:
+        return E2EWorktree.of_run(self.repo, self.policy.e2e_root, self.run)
+
     def checkout(self) -> Path:
-        """E2E repo checkout (execution.e2e_root): source of the repo's own lint config, never written."""
-        return self.repo / normalize_repo_path(self.policy.e2e_root or "")
-
-    def worktree_repo_root(self) -> str:
-        """run.json repo_root of the run-owned E2E worktree: the E2E repo (execution.e2e_root, nested or
-        separate repo) or "." when the E2E folder lives inside the product repo (monorepo, in-repo layout)."""
-        root = normalize_repo_path(self.policy.e2e_root or "")
-        candidates = {root, IN_REPO_ROOT}
-        found = {normalize_repo_path(item.get("repo_root", "")) for item in self.run["created_resources"]
-                 if item["kind"] == "worktree" and item["via"] == "agent"
-                 and normalize_repo_path(item.get("repo_root", "")) in candidates}
-        if len(found) > 1:
-            raise Rejected(f"run-owned E2E worktrees under both repo_root {root} and {IN_REPO_ROOT} in {RUN_FILE}: need exactly one")
-        return found.pop() if found else root
-
-    def in_repo(self) -> bool:
-        return self.worktree_repo_root() == IN_REPO_ROOT and normalize_repo_path(self.policy.e2e_root or "") != IN_REPO_ROOT
+        return self.e2e.checkout()
 
     def e2e_subdir(self) -> str:
-        """E2E folder inside the worktree: the e2e_root in the in-repo layout, "" when the worktree is the E2E repo."""
-        return normalize_repo_path(self.policy.e2e_root or "") if self.in_repo() else ""
+        return self.e2e.e2e_subdir()
 
     def worktree(self) -> str:
-        """Absolute path of the run-owned E2E worktree: the one agent worktree with repo_root =
-        execution.e2e_root (E2E repo) or "." (E2E folder inside the product repo), a linked git worktree
-        (regular `.git` file), so `git -C` never climbs to an enclosing repository."""
-        root = self.worktree_repo_root()
-        found = [item for item in self.run["created_resources"]
-                 if item["kind"] == "worktree" and item["via"] == "agent"
-                 and normalize_repo_path(item.get("repo_root", "")) == root]
-        if len(found) != 1:
-            raise Rejected(f"{len(found)} run-owned E2E worktree(s) with repo_root {root} in {RUN_FILE}: need exactly "
-                           "one (create + register it first: execution-lanes.md Runner lane step 3)")
-        path = found[0]["id"] if root == IN_REPO_ROOT else f"{root}/{found[0]['id']}"
-        target = self.repo
-        for part in PurePosixPath(path).parts:
-            target = target / part
-            if target.is_symlink():
-                raise Rejected(f"worktree {path}: symlink refused")
-        if not target.is_dir():
-            raise Rejected(f"worktree {path} missing on disk")
-        gitfile = target / ".git"
-        if gitfile.is_symlink() or not gitfile.is_file():
-            raise Rejected(f"worktree {path} is not a linked git worktree (no regular .git file)")
-        return os.path.abspath(target)
+        return self.e2e.path()
+
+    @property
+    def strict(self) -> bool:
+        """Run created by 0.9.0+: runner rounds with manifests, issue-scoped tags, worktree = declared specs."""
+        return created_since(self.run, ROUNDS_SINCE)
+
+    def tag_scope(self) -> TagScope:
+        return TagScope.for_issue(self.run["issue"]["dev"], scoped=self.strict)
+
+    def check_tree(self, automation: dict) -> None:
+        """0.9.0+: the worktree changes exactly the declared spec files (added or modified, never deleted):
+        Q8 commits the specs and nothing else."""
+        if not self.strict:
+            return
+        changed = changed_paths(self.worktree())
+        declared = {item["path"] for item in automation["specs"]}
+        deleted = sorted(path for path, status in changed.items() if "D" in status)
+        extra = sorted(set(changed) - declared - set(deleted))
+        missing = sorted(declared - set(changed))
+        problems = [f"worktree deletes {path}: Q8 adds or changes spec files only (restore it)" for path in deleted]
+        problems += [f"worktree changes {path}, not a declared spec: revert it, or declare it with specs"
+                     for path in extra]
+        problems += [f"declared spec {path} has no change in the worktree: Q8 commits new or changed specs only"
+                     for path in missing]
+        if problems:
+            raise Rejected(*problems)
 
     def git(self, automation: dict) -> GitCommands:
         return GitCommands(self.worktree(), self.policy.git, automation["branch"])
@@ -286,6 +292,7 @@ def command_specs(ctx: _Context, args: argparse.Namespace) -> dict:
     if len(set(args.spec)) != len(args.spec):
         raise Rejected("spec listed twice")
     automation["specs"] = ctx.hashed_specs(args.spec)
+    ctx.check_tree(automation)
     automation.update(subject=None, commit_specs_sha256=None)  # any printed commit argv no longer applies
     ctx.save()
     return {"specs": automation["specs"], "specs_sha256": specs_sha256(automation["specs"])}
@@ -296,24 +303,67 @@ def _scenario_dicts(ctx: _Context, automation: dict) -> list[dict]:
     return [item for item in plan["scenarios"] if item["id"] in automation["scenarios"]]
 
 
+def _recorded_prints(runs: list[dict]) -> dict[str, str]:
+    """Content identity of every report already recorded: one-file runs and the files of round folders."""
+    prints = {run["source"]: run["sha256"] for run in runs if not run["source"].endswith("/")}
+    prints.update({item["path"]: item["sha256"] for run in runs for item in run.get("files", [])})
+    return prints
+
+
+def _check_round(ctx: _Context, automation: dict, source: str) -> None:
+    """0.9.0+: the round was built by qa_runner.py command --phase Q8 on the declared spec set, against the run
+    environment."""
+    manifest = load_manifest(ctx.run_dir, source) if source.endswith("/") else None
+    if manifest is None or manifest["phase"] != "Q8":
+        raise Rejected(f"{source}: no Q8 round manifest {manifest_relative(source) if source.endswith('/') else ''}"
+                       ": build the command with qa_runner.py command --phase Q8, run it, then record its round "
+                       "folder")
+    subdir = ctx.e2e_subdir()
+    ran = {f"{subdir}/{item['path']}" if subdir else item["path"]: item["sha256"] for item in manifest["specs"]}
+    declared = {item["path"]: item["sha256"] for item in automation["specs"]}
+    if ran != declared:
+        raise Rejected(f"{source}: the round ran {', '.join(sorted(ran))}, not the declared spec set "
+                       f"({', '.join(sorted(declared))}) at its current content")
+    ledger = read_json(ctx.run_dir / LEDGER_FILE, LEDGER_FILE)
+    url = (ledger.get("environment") or {}).get("url") if isinstance(ledger, dict) else None
+    if manifest["base_url"] != url:
+        raise Rejected(f"{source}: the runner targeted {manifest['base_url']}, but the run environment is {url}")
+
+
 def command_record_run(ctx: _Context, args: argparse.Namespace) -> dict:
     automation = ctx.open_automation()
     current = ctx.current_specs(automation)
-    path = resolve_report(ctx.run_dir, args.junit, REPORT_DIR, REPORT_PATH)
-    raw = read_safe_xml(path, args.junit)
-    cases = parse_junit(raw, args.junit)
-    digest = report_fingerprint(raw, args.junit)
-    if any(run["source"] == args.junit or run["sha256"] == digest for run in automation["runs"]):
-        raise Rejected(f"{args.junit}: report already recorded (same path or same content: a second green run is a new runner execution)")
-    per_scenario, unmapped = map_cases(cases, _scenario_dicts(ctx, automation))
+    ctx.check_tree(automation)
+    source, listed = source_from_args(args.junit, REPORT_DIR)
+    report_set = resolve_set(ctx.run_dir, source, REPORT_DIR)
+    check_listed(report_set, listed)
+    raws = read_set(ctx.run_dir, report_set)
+    prints = fingerprints(raws)
+    digest = set_fingerprint(prints) if report_set.is_folder else prints[source]
+    earlier = _recorded_prints(automation["runs"])
+    if any(run["source"] == source or run["sha256"] == digest for run in automation["runs"]):
+        raise Rejected(f"{source}: report already recorded (same path or same content: a second green run is a new "
+                       "runner execution)")
+    problems = copies(prints, earlier)
+    if problems:
+        raise Rejected(*problems)
+    if ctx.strict:
+        _check_round(ctx, automation, source)
+    scope = ctx.tag_scope()
+    cases = parse_reports(raws, scope)
+    per_scenario, unmapped = map_cases(cases, _scenario_dicts(ctx, automation), scope)
     if not per_scenario:
-        raise Rejected(f"{args.junit}: no test case maps to an automated scenario (tag @S-n / @AC-n)")
+        raise Rejected(f"{source}: no test case maps to an automated scenario (tag {scope.tag('S-n')} / "
+                       f"{scope.tag('AC-n')})")
     outcomes = run_outcomes(per_scenario, tuple(automation["scenarios"]), scenario_outcome)
     failed = [case.label for case in cases if case.outcome == "fail"]
     skipped = [case.label for case in cases if case.outcome == "skipped"]
     green = {item["outcome"] for item in outcomes} == {"pass"} and not failed and not skipped
-    automation["runs"].append({"source": args.junit, "sha256": digest, "specs_sha256": current, "green": green,
-                               "outcomes": outcomes, "at": utc_timestamp()})
+    entry = {"source": source, "sha256": digest, "specs_sha256": current, "green": green, "outcomes": outcomes,
+             "at": utc_timestamp()}
+    if report_set.is_folder:
+        entry["files"] = [{"path": path, "sha256": prints[path]} for path in report_set.files]
+    automation["runs"].append(entry)
     ctx.save()
     return {"green": green, "outcomes": outcomes, "failed_cases": failed, "skipped_cases": skipped, "unmapped": unmapped,
             "stability": stability(automation["runs"], current, ctx.policy.stability_runs)}
@@ -379,6 +429,7 @@ def command_commit(ctx: _Context, args: argparse.Namespace) -> dict:
     if problem:
         raise Rejected(problem)
     current = _ready_to_commit(ctx, automation)
+    ctx.check_tree(automation)
     author = author_identity(*(os.environ.get(name) for name in _AUTHOR_ENV))
     message = commit_message(ctx.policy.git.commit_prefix, args.subject, ctx.run["issue"]["dev"])
     argv = ctx.git(automation).commit([item["path"] for item in automation["specs"]], message, author)
@@ -437,7 +488,8 @@ def command_record_mr(ctx: _Context, args: argparse.Namespace) -> dict:
     saved = read_text(ctx.run_dir / REPORT_DIR / MR_FILE)
     if saved != description:
         raise Rejected(f"{REPORT_DIR}/{MR_FILE} stale or edited: the MR description must equal the validated one")
-    problem = mr_url_problem(args.url, args.iid)
+    problem = mr_url_problem(args.url, args.iid) or mr_marker_problem(read_text(Path(args.mr_description)),
+                                                                      ctx.run["run_id"])
     if problem:
         raise Rejected(problem)
     automation["mr"] = {"iid": args.iid, "url": args.url}
@@ -516,13 +568,16 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     sub_for = commands.choices
     sub_for["plan"].add_argument("--title", help="dev issue title (branch_pattern {slug})")
     sub_for["specs"].add_argument("--spec", action="append", required=True, metavar="PATH")
-    sub_for["record-run"].add_argument("--junit", required=True, metavar="automation/<name>.xml")
+    sub_for["record-run"].add_argument("--junit", required=True, action="append", metavar="automation/ROUND/",
+                                       help="round folder or one report file; repeat for the files of one round")
     sub_for["record-review"].add_argument("--verdict", required=True, choices=REVIEW_VERDICTS)
     sub_for["record-review"].add_argument("--score", required=True, type=_score, metavar="0-10")
     sub_for["commit"].add_argument("--subject", required=True)
     sub_for["record-commit"].add_argument("--sha", required=True)
     sub_for["record-mr"].add_argument("--iid", required=True, type=_iid)
     sub_for["record-mr"].add_argument("--url", required=True)
+    sub_for["record-mr"].add_argument("--mr-description", required=True, metavar="FILE",
+                                      help="MR description as read back from GitLab (must carry this run's marker)")
     return parser.parse_args(argv)
 
 

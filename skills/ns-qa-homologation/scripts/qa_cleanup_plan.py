@@ -69,7 +69,8 @@ _CATEGORY = {
 }
 _ALL_CATEGORIES = ("containers", "volumes", "images", "worktrees", "evidence")
 # L1 publishes nothing: the local report and everything it cites survive (trailing / = whole folder).
-L1_KEPT_FILES = ("report.md", "qa-ledger.json", "verdict.json", "qa-judgment.json", "evidence/", "results/")
+L1_KEPT_FILES = ("report.md", "qa-ledger.json", "verdict.json", "qa-judgment.json", "evidence/", "results/",
+                 "runner/", "raw/spec-fix/")  # round manifests + spec fix diffs: the gate re-checks them
 PLAN_FILE_NAME = "cleanup-plan.json"
 DEFAULT_LOG = "docs/qa/cleanup.log"
 DEFAULT_SCRIPT = "<environment.script>"

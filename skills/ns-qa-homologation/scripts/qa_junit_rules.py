@@ -5,8 +5,10 @@ Single source for junit_to_ledger.py (merge) and qa_ledger_rules.py (--check-led
 re-reads every cited report: a recorded runner outcome must match the file).
 
 Safety: UTF-8 only, no NUL, no DOCTYPE/ENTITY declaration (blocks XXE and entity
-expansion), size cap, suite nesting cap, file confined to RUN_DIR/results/ without
-symlinks.
+expansion), size cap, suite nesting cap. Path confinement + round sets: qa_junit_sets.py.
+
+Tags: `@<iid>:S-n` / `@<iid>:AC-n` carry the homologated issue number (runs created by 0.9.0+, TagScope); a bare
+`@S-n` / `@AC-n` there is a route hint only, never credit. Runs created before 0.9.0 credit bare tags.
 """
 
 from __future__ import annotations
@@ -16,13 +18,14 @@ import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass
 from pathlib import Path
 
-from qa_common import ID_DIGITS, JUNIT_PATH, InvalidInput, Rejected, canonical_sha256, id_key
+from qa_common import ID_DIGITS, InvalidInput, Rejected, canonical_sha256, id_key
 from qa_secrets import redact
 
 MAX_JUNIT_BYTES = 32 * 1024 * 1024
 MAX_SUITE_DEPTH = 256
 RESULTS_DIR = "results"
-_TAG = re.compile(rf"(?<![A-Za-z0-9_@-])@(AC|S)-({ID_DIGITS})(?![A-Za-z0-9_-])")
+ISSUE_DIGITS = "[0-9]{1,9}"
+_TAG = re.compile(rf"(?<![A-Za-z0-9_@:-])@(?:({ISSUE_DIGITS}):)?(AC|S)-({ID_DIGITS})(?![A-Za-z0-9_:-])")
 _FORBIDDEN_DECLARATIONS = ("<!doctype", "<!entity")
 _SUITE_TAGS = ("testsuites", "testsuite")
 _FAILURE_TAGS = ("failure", "error")
@@ -33,6 +36,32 @@ SPEC_PATH = re.compile(r"^(?!.*\.\.)[A-Za-z0-9_@+][A-Za-z0-9._/@+-]*$")
 
 
 @dataclass(frozen=True)
+class TagScope:
+    """Which title tags credit a scenario. iid = homologated dev issue number; scoped = run created by 0.9.0+:
+    only `@<iid>:S-n` / `@<iid>:AC-n` credit, bare tags are hints. Unscoped (older runs): bare tags credit too.
+    A tag naming another issue never credits."""
+
+    iid: str | None = None
+    scoped: bool = False
+
+    @classmethod
+    def for_issue(cls, dev_issue: str, scoped: bool) -> "TagScope":
+        return cls(iid=dev_issue.rsplit("#", 1)[1], scoped=scoped)
+
+    def tag(self, identifier: str) -> str:
+        """Tag text the run expects for S-n / AC-n."""
+        return f"@{self.iid}:{identifier}" if self.scoped and self.iid else f"@{identifier}"
+
+    def classify(self, issue: str) -> str:
+        """credit | hint | foreign for a tag carrying `issue` ("" = bare tag)."""
+        if not issue:
+            return "hint" if self.scoped else "credit"
+        if self.iid is None and not self.scoped:
+            return "credit"
+        return "credit" if issue == self.iid else "foreign"
+
+
+@dataclass(frozen=True)
 class JunitCase:
     label: str
     outcome: str  # pass | fail | skipped
@@ -40,35 +69,18 @@ class JunitCase:
     criteria: tuple[str, ...]
     failure: str | None = None  # first message line of the first <failure>/<error> (secrets redacted)
     spec: str | None = None  # `file` attribute of the test case or its nearest suite, when a safe relative path
+    hints: tuple[str, ...] = ()  # bare tags in a scoped run: route hints, never credit
+    foreign: tuple[str, ...] = ()  # tags of another issue
 
 
 @dataclass(frozen=True)
 class ScenarioResult:
-    """What one JUnit report says about one scenario."""
+    """What one round (one or several JUnit files) says about one scenario."""
 
     outcome: str
     failure: str | None
     spec: str | None
-
-
-def resolve_junit(run_dir: Path, relative: str) -> Path:
-    """Confine a Q6 report to RUN_DIR/results/ (no symlink anywhere on the way)."""
-    return resolve_report(run_dir, relative, RESULTS_DIR, JUNIT_PATH)
-
-
-def resolve_report(run_dir: Path, relative: str, directory: str, pattern: re.Pattern) -> Path:
-    """Confine a JUnit report to RUN_DIR/<directory>/ (pattern = <directory>/<name>.xml; no symlink on the way)."""
-    if not pattern.match(relative):
-        raise Rejected(f"{relative!r} must be {directory}/<name>.xml relative to the run dir")
-    results = run_dir / directory
-    target = results / relative.split("/", 1)[1]
-    if results.is_symlink() or target.is_symlink():
-        raise Rejected(f"{relative}: symlinks are refused")
-    if not target.is_file():
-        raise InvalidInput(f"{relative}: file not found")
-    if not target.resolve().is_relative_to(run_dir.resolve()):
-        raise Rejected(f"{relative}: resolves outside the run dir")
-    return target
+    specs: tuple[str, ...] = ()  # every spec file of the scenario's test cases, in document order
 
 
 def read_safe_xml(path: Path, label: str) -> bytes:
@@ -139,24 +151,32 @@ def _spec(value: str | None) -> str | None:
     return value if SPEC_PATH.match(value) else None
 
 
-def _tags(text: str) -> frozenset[tuple[str, str]]:
+def _tags(text: str) -> frozenset[tuple[str, str, str]]:
+    """(issue or "", kind, number) per tag."""
     return frozenset(_TAG.findall(text))
 
 
-def _case(element: ElementTree.Element, suite_tags: frozenset[tuple[str, str]], suite_file: str | None) -> JunitCase:
+def _tag_text(issue: str, kind: str, number: str) -> str:
+    return f"@{issue}:{kind}-{number}" if issue else f"@{kind}-{number}"
+
+
+def _case(element: ElementTree.Element, suite_tags: frozenset, suite_file: str | None, scope: TagScope) -> JunitCase:
     name, classname = element.get("name", ""), element.get("classname", "")
     tags = suite_tags | _tags(f"{classname} {name}")
+    kept = {(kind, number) for issue, kind, number in tags if scope.classify(issue) == "credit"}
     return JunitCase(
         label=f"{classname} :: {name}" if classname else name,
         outcome=_outcome(element),
-        scenarios=tuple(sorted((f"S-{n}" for kind, n in tags if kind == "S"), key=id_key)),
-        criteria=tuple(sorted((f"AC-{n}" for kind, n in tags if kind == "AC"), key=id_key)),
+        scenarios=tuple(sorted((f"S-{n}" for kind, n in kept if kind == "S"), key=id_key)),
+        criteria=tuple(sorted((f"AC-{n}" for kind, n in kept if kind == "AC"), key=id_key)),
         failure=_failure(element),
         spec=_spec(element.get("file") or suite_file),
+        hints=tuple(sorted(_tag_text(*tag) for tag in tags if scope.classify(tag[0]) == "hint")),
+        foreign=tuple(sorted(_tag_text(*tag) for tag in tags if scope.classify(tag[0]) == "foreign")),
     )
 
 
-def _collect(root: ElementTree.Element, label: str) -> list[JunitCase]:
+def _collect(root: ElementTree.Element, label: str, scope: TagScope) -> list[JunitCase]:
     """Document-order walk without recursion; one merged tag set (+ nearest `file`) per suite level; depth capped."""
     found: list[JunitCase] = []
     is_suite = root.tag == "testsuite"
@@ -173,44 +193,54 @@ def _collect(root: ElementTree.Element, label: str) -> list[JunitCase]:
             stack.append((iter(child), tags | _tags(child.get("name", "")), child.get("file") or suite_file,
                           depth + 1))
         elif child.tag == "testcase":
-            found.append(_case(child, tags, suite_file))
+            found.append(_case(child, tags, suite_file, scope))
     return found
 
 
-def parse_junit(raw: bytes, label: str) -> list[JunitCase]:
-    return _collect(_parse_root(raw, label), label)
+def parse_junit(raw: bytes, label: str, scope: TagScope = TagScope()) -> list[JunitCase]:
+    return _collect(_parse_root(raw, label), label, scope)
 
 
-def load_junit(run_dir: Path, relative: str) -> list[JunitCase]:
-    """Confine, read safely and parse one report (raises Rejected / InvalidInput)."""
-    return parse_junit(read_safe_xml(resolve_junit(run_dir, relative), relative), relative)
+def parse_reports(raws: list[tuple[str, bytes]], scope: TagScope) -> list[JunitCase]:
+    """Test cases of every report file of one round, in file then document order."""
+    return [case for label, raw in raws for case in parse_junit(raw, label, scope)]
 
 
 class ScenarioMapper:
     """Maps one test case to runner-lane scenario ids, or explains why it cannot."""
 
-    def __init__(self, scenarios: list[dict]):
+    def __init__(self, scenarios: list[dict], scope: TagScope = TagScope()):
         self._by_id = {item["id"]: item for item in scenarios}
         self._runner = [item for item in scenarios if item["lane"] == "runner"]
+        self._scope = scope
 
     def map(self, case: JunitCase) -> tuple[list[str], list[str]]:
         if case.scenarios:
             return self._by_scenario_tags(case)
         if case.criteria:
             return self._by_criteria_tags(case)
-        return [], ["no @S-n or @AC-n tag"]
+        return [], self._untagged_reasons(case)
+
+    def _untagged_reasons(self, case: JunitCase) -> list[str]:
+        scope = self._scope
+        reasons = [f"{', '.join(case.foreign)} belong(s) to another issue: never credited to #{scope.iid}"] \
+            if case.foreign else []
+        if case.hints:
+            reasons.append(f"{', '.join(case.hints)} carry no issue number: route hint only, never credit "
+                           f"(tag {scope.tag('S-n')} / {scope.tag('AC-n')} in the test title)")
+        return reasons or [f"no {scope.tag('S-n')} or {scope.tag('AC-n')} tag"]
 
     def _by_scenario_tags(self, case: JunitCase) -> tuple[list[str], list[str]]:
         mapped, reasons = [], []
         for scenario_id in case.scenarios:
             scenario = self._by_id.get(scenario_id)
             if scenario is None:
-                reasons.append(f"@{scenario_id} not in ledger")
+                reasons.append(f"{self._scope.tag(scenario_id)} not in ledger")
             elif scenario["lane"] != "runner":
                 reasons.append(f"{scenario_id} is lane {scenario['lane']}")
             elif not set(case.criteria) <= set(scenario["covers"]):
                 extra = sorted(set(case.criteria) - set(scenario["covers"]), key=id_key)
-                reasons.append(f"{', '.join('@' + ac for ac in extra)} not covered by {scenario_id}")
+                reasons.append(f"{', '.join(self._scope.tag(ac) for ac in extra)} not covered by {scenario_id}")
             else:
                 mapped.append(scenario_id)
         return mapped, reasons
@@ -218,17 +248,18 @@ class ScenarioMapper:
     def _by_criteria_tags(self, case: JunitCase) -> tuple[list[str], list[str]]:
         wanted = set(case.criteria)
         candidates = [item["id"] for item in self._runner if wanted <= set(item["covers"])]
-        tags = ", ".join("@" + ac for ac in case.criteria)
+        tags = ", ".join(self._scope.tag(ac) for ac in case.criteria)
         if len(candidates) == 1:
             return candidates, []
         if not candidates:
             return [], [f"no runner scenario covers {tags}"]
-        return [], [f"ambiguous: {tags} matches {', '.join(candidates)}; tag @S-n"]
+        return [], [f"ambiguous: {tags} matches {', '.join(candidates)}; tag {self._scope.tag('S-n')}"]
 
 
-def map_cases(cases: list[JunitCase], scenarios: list[dict]) -> tuple[dict[str, list[JunitCase]], list[dict]]:
+def map_cases(cases: list[JunitCase], scenarios: list[dict], scope: TagScope = TagScope()
+              ) -> tuple[dict[str, list[JunitCase]], list[dict]]:
     """Test cases per scenario id + one {testcase, reason} per tag that maps nowhere."""
-    mapper = ScenarioMapper(scenarios)
+    mapper = ScenarioMapper(scenarios, scope)
     per_scenario: dict[str, list[JunitCase]] = {}
     unmapped: list[dict] = []
     for case in cases:
@@ -248,8 +279,9 @@ def scenario_outcome(cases: list[JunitCase]) -> str:
 
 
 def scenario_result(cases: list[JunitCase]) -> ScenarioResult:
-    """Outcome + failure line of the first failing case (fail only) + first spec path, in document order."""
+    """Outcome + failure line of the first failing case (fail only) + first spec path + every spec path, in
+    document order."""
     outcome = scenario_outcome(cases)
     failure = next((case.failure for case in cases if case.outcome == "fail"), None) if outcome == "fail" else None
-    spec = next((case.spec for case in cases if case.spec), None)
-    return ScenarioResult(outcome, failure, spec)
+    specs = tuple(dict.fromkeys(case.spec for case in cases if case.spec))
+    return ScenarioResult(outcome, failure, specs[0] if specs else None, specs)

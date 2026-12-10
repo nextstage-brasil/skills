@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -11,12 +12,18 @@ from pathlib import Path
 from qa_fixtures import (
     ACCEPTANCE_YML,
     PLAN_YML,
+    V09_JUNIT,
+    V09_RECORD,
+    V09_ROUND,
+    assertion_record,
     acceptance_yml_for,
     base_ledger,
     base_run,
     clone,
     run_attempt,
     run_gate,
+    sha256_bytes,
+    v09_ledger,
     write_acceptance_for,
     write_json,
     write_ledger,
@@ -108,6 +115,23 @@ def same_source_twice(ledger: dict, run_dir: Path) -> None:
     ledger["findings"].append({"id": "F-2", "scenario": "S-1", "severity": "high", "class": "delivery_defect", "reproduced": 2})
 
 
+def product_without_runs(ledger: dict, _run_dir: Path) -> None:
+    ledger["scenarios"][1].update(history=[], attempts=0)
+
+
+def video_in_browser_lane(ledger: dict, run_dir: Path) -> None:
+    (run_dir / "evidence" / "S-2-02-run.mp4").write_bytes(b"video")
+    ledger["scenarios"][1]["evidence"].append({"kind": "runner_video", "path": "evidence/S-2-02-run.mp4",
+                                               "sha256": sha256_bytes(b"video")})
+
+
+def network_without_capability(ledger: dict, run_dir: Path) -> None:
+    (run_dir / "evidence" / "S-2-02-calls.har").write_bytes(b"{}")
+    scenario = ledger["scenarios"][1]
+    scenario["tool"]["missing"].append("network")
+    scenario["evidence"].append({"kind": "network", "path": "evidence/S-2-02-calls.har", "sha256": sha256_bytes(b"{}")})
+
+
 LEDGER_MUTATIONS = {
     tamper_evidence_file: "sha256 mismatch for evidence/S-1-01-saved.png",
     delete_evidence_file: "file results/run-1.xml not found",
@@ -125,6 +149,9 @@ LEDGER_MUTATIONS = {
     env_reset_beyond_counter: "1 env_reset run(s) in history > environment.resets 0",
     pass_history_over_failing_junit: "outcome pass but results/run-1.xml gives fail for S-1",
     same_source_twice: "source results/run-1.xml backs more than one run (one run per JUnit file)",
+    product_without_runs: "/scenarios/S-2: status fail without any run in history",
+    video_in_browser_lane: "/scenarios/S-2: lane browser cannot cite runner_video evidence",
+    network_without_capability: "/scenarios/S-2: network evidence but tool playwright-mcp lacks network",
 }
 
 def untouched_skeleton(ledger: dict, _run_dir: Path) -> None:
@@ -207,6 +234,101 @@ V08_LEDGER_MUTATIONS = {
 }
 
 
+# Rules of runs created by 0.9.0+: runner rounds, issue-scoped tags, assertion records, cross-check.
+def round_cited_as_file(ledger: dict, _run_dir: Path) -> None:
+    ledger["scenarios"][0]["history"][0]["source"] = V09_JUNIT
+
+
+def round_without_manifest(_ledger: dict, run_dir: Path) -> None:
+    (run_dir / "runner" / "results-run-1.json").unlink()
+
+
+def other_target_url(ledger: dict, _run_dir: Path) -> None:
+    ledger["scenarios"][0]["history"][0]["target_url"] = "http://other:8080"
+
+
+def spec_hash_edited(ledger: dict, _run_dir: Path) -> None:
+    ledger["scenarios"][0]["history"][0]["spec_sha256"] = "e" * 64
+
+
+def e2e_commit_moved(ledger: dict, _run_dir: Path) -> None:
+    ledger["e2e_commit"] = "f" * 40
+
+
+def e2e_commit_dropped(ledger: dict, _run_dir: Path) -> None:
+    del ledger["e2e_commit"]
+
+
+def _add_round_file(ledger: dict, run_dir: Path, data: bytes, cite: bool) -> None:
+    (run_dir / "results" / "run-1" / "junit-b.xml").write_bytes(data)
+    if cite:
+        ledger["scenarios"][0]["evidence"].append({"kind": "junit", "path": "results/run-1/junit-b.xml",
+                                                   "sha256": sha256_bytes(data)})
+
+
+def copied_report(ledger: dict, run_dir: Path) -> None:
+    _add_round_file(ledger, run_dir, (run_dir / V09_JUNIT).read_bytes() + b"\n<!-- copy -->", cite=True)
+
+
+def round_file_uncited(ledger: dict, run_dir: Path) -> None:
+    _add_round_file(ledger, run_dir, b'<testsuite><testcase name="other @42:S-1"/></testsuite>', cite=False)
+
+
+def bare_tags_in_scoped_run(ledger: dict, run_dir: Path) -> None:
+    data = b'<testsuite name="records"><testcase name="save stores the record @S-1 @AC-1"/></testsuite>'
+    (run_dir / V09_JUNIT).write_bytes(data)
+    ledger["scenarios"][0]["evidence"][0]["sha256"] = sha256_bytes(data)
+
+
+def browser_fail_without_record(ledger: dict, _run_dir: Path) -> None:
+    ledger["scenarios"][1]["evidence"] = [item for item in ledger["scenarios"][1]["evidence"]
+                                          if item["kind"] != "assertion"]
+
+
+def record_from_missing_capability(ledger: dict, _run_dir: Path) -> None:
+    ledger["scenarios"][1]["tool"]["missing"].append("a11y_snapshot")
+
+
+def record_edited(_ledger: dict, run_dir: Path) -> None:
+    (run_dir / V09_RECORD).write_text(json.dumps(assertion_record(True)), encoding="utf-8")
+
+
+def cites_unmet_assertion(ledger: dict, _run_dir: Path) -> None:
+    ledger["adherence"][1]["cites"] = [{"kind": "assertion", "ref": V09_RECORD}]
+
+
+def cross_check_before_confirmation(ledger: dict, _run_dir: Path) -> None:
+    ledger["scenarios"][1]["history"][0]["cross_check"] = "confirmed"
+
+
+def cross_check_on_pass(ledger: dict, _run_dir: Path) -> None:
+    ledger["scenarios"][0]["history"][0]["cross_check"] = "confirmed"
+
+
+def inconclusive_cross_check_recorded_as_fail(ledger: dict, _run_dir: Path) -> None:
+    ledger["scenarios"][1]["history"][1]["cross_check"] = "inconclusive"
+
+
+V09_LEDGER_MUTATIONS = {
+    round_cited_as_file: "/scenarios/0/history/0/source: does not match",
+    round_without_manifest: "no Q6 round manifest runner/results-run-1.json",
+    other_target_url: "target_url 'http://other:8080', round manifest http://localhost:8080",
+    spec_hash_edited: "spec_sha256 differs from the spec files in runner/results-run-1.json",
+    e2e_commit_moved: f"/e2e_commit: {V09_ROUND} ran on cccccccccccc, ledger says ffffffffffff",
+    e2e_commit_dropped: "/e2e_commit: required once a runner round is merged",
+    copied_report: "have the same content: a copied report is never a new round",
+    round_file_uncited: "results/run-1/junit-b.xml not a junit evidence of this scenario (a round is cited whole)",
+    bare_tags_in_scoped_run: f"{V09_ROUND} has no testcase for S-1",
+    browser_fail_without_record: "browser lane status fail needs an assertion record with match false",
+    record_from_missing_capability: "read from a11y_snapshot but tool playwright-mcp lacks a11y_snapshot",
+    record_edited: f"sha256 mismatch for {V09_RECORD}",
+    cites_unmet_assertion: f"assertion {V09_RECORD} has match false",
+    cross_check_before_confirmation: "cross_check belongs on the run that confirms the defect",
+    cross_check_on_pass: "cross_check only on a failed run suggested PRODUCT",
+    inconclusive_cross_check_recorded_as_fail: "triage replay not terminal (next action stall)",
+}
+
+
 def publish_with_status_at_l1(run: dict) -> None:
     run["pauses"].append({"at": "2026-11-24T13:00:00Z", "phase": "Q7b", "reason": "below_min_score",
                           "resolved_at": "2026-11-24T13:10:00Z", "answer": "publish_with_status"})
@@ -248,6 +370,15 @@ def answer_outside_reason(run: dict) -> None:
     run["pauses"][0]["answer"] = "approve"
 
 
+def unpinned_delivery(run: dict) -> None:
+    run["skill_version"] = "0.9.0"
+
+
+def superseded_by_same_head(run: dict) -> None:
+    run["mr"] = {"ref": "group/app!9", "head_sha": "abc1234"}
+    run["superseded"] = {"at": "2026-11-24T13:00:00Z", "head_sha": "abc1234def"}
+
+
 RUN_MUTATIONS = {
     rename_resource_outside_run: "id does not embed run_id",
     register_resource_twice: "/created_resources: duplicate resource evidence_dir:",
@@ -259,6 +390,8 @@ RUN_MUTATIONS = {
     checkpoint_without_pause: "/checkpoints: 1 checkpoint(s) but 0 checkpoint pause(s)",
     answer_outside_reason: "/pauses/0: answer approve not valid for reason checkpoint",
     publish_with_status_at_l1: "/pauses/1: answer publish_with_status needs effective L2+",
+    unpinned_delivery: "/mr: Q1 passed without the pinned delivery",
+    superseded_by_same_head: "/superseded: head_sha equals the pinned mr head",
 }
 
 PLAN_MUTATIONS = {
@@ -362,6 +495,40 @@ class MutateLedgerV08(_ReasonCase):
             ledger = v08_ledger(run_dir)
             for mutate in (free_text_finding_class, adherent_without_cites):
                 mutate(ledger, run_dir)
+            code, payload = self._check(run_dir, ledger)
+            self.assertEqual(code, 0, payload)
+
+
+class MutateLedgerV09(_ReasonCase):
+    """0.9.0 run: rounds bound to manifests, issue-scoped tags, assertion records, cross-check protocol."""
+
+    def _check(self, run_dir: Path, ledger: dict) -> tuple[int, dict]:
+        return run_gate(["--check-ledger", str(write_ledger(run_dir, ledger))])
+
+    def test_baseline_consistent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            ledger = v09_ledger(run_dir)
+            write_acceptance_for(run_dir, ledger)
+            code, payload = self._check(run_dir, ledger)
+            self.assertEqual(code, 0, payload)
+
+    def test_each_mutation_rejected(self):
+        for mutate, reason in V09_LEDGER_MUTATIONS.items():
+            with self.subTest(mutation=mutate.__name__), tempfile.TemporaryDirectory() as tmp:
+                run_dir = Path(tmp)
+                ledger = clone(v09_ledger(run_dir))
+                write_acceptance_for(run_dir, ledger)
+                mutate(ledger, run_dir)
+                self.assertRejected(*self._check(run_dir, ledger), reason)
+
+    def test_older_runs_keep_file_rounds_and_bare_tags(self):
+        """0.9.0 rules never reject a run created before it: base fixture (no skill_version) stays valid."""
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            write_json(run_dir / "run.json", {"skill_version": "0.8.0"})
+            ledger = v08_ledger(run_dir)
+            write_acceptance_for(run_dir, ledger)
             code, payload = self._check(run_dir, ledger)
             self.assertEqual(code, 0, payload)
 

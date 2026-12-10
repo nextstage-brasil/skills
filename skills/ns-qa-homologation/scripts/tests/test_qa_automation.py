@@ -63,7 +63,9 @@ WT = ".worktrees/qa-42-20261124t1200z-e2e"
 WT_PATH = f"e2e/{WT}"
 GIT = GitPolicy(base_branch="main", branch_pattern="qa/{iid}-{slug}", commit_prefix="test(e2e):", remote="origin",
                 protected=("release/*", "stable"))
-SPEC_OK = "describe('save', () => {\n  it('stores the record @S-1 @AC-1', () => {\n    cy.get('[data-testid=save]').click()\n  })\n})\n"
+SPEC_OK = ("describe('save', () => {\n  it('stores the record @S-1 @AC-1', () => {\n    cy.get('[data-testid=save]').click()\n"
+           "    cy.contains('Saved').should('be.visible')\n  })\n})\n")
+FLOW_BRANCH = "qa/42-42-20261124T1200Z-save-form"  # L3 profile pattern qa/{iid}-{run_id}-{slug}
 HANDOFF_DOC = SKILL / "references" / "automation-handoff.md"
 EXECUTION_DOC = SKILL / "references" / "profile-schema-execution.md"
 REVIEW_DOC = SKILL.parent / "ns-reviewer" / "references" / "e2e-spec-review.md"
@@ -297,26 +299,42 @@ class _AutomationRepo(ReasonAssertions):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
+        self.worktree = self.root / "e2e" / WT
+        self.wt_abs = os.path.abspath(self.worktree)
+        self.make_worktree()
         self.profile, self.run_dir = write_publishable_run(
-            self.root, run_mutate=_l3_run, profile_replacements={"autonomy_level: L1  ": "autonomy_level: L3  "})
+            self.root, ledger_mutate=self.ledger_mutate, run_mutate=self.run_mutate,
+            profile_replacements={"autonomy_level: L1  ": "autonomy_level: L3  "})
         text = self.profile.read_text(encoding="utf-8")
         text = re.sub(r"e2e_root: filled-\d+", "e2e_root: e2e", text)
         text = re.sub(r"base_branch: filled-\d+", "base_branch: main", text)
         text = text.replace("protected_branches: []", 'protected_branches: ["release/*"]')
+        text = text.replace('"qa/{iid}-{run_id}"', '"qa/{iid}-{run_id}-{slug}"')
         for old, new in self.profile_edits.items():
             text = text.replace(old, new)
         self.profile.write_text(text, encoding="utf-8")
         repin_profile(self.profile, self.run_dir)
-        self.worktree = self.root / "e2e" / WT
-        self.wt_abs = os.path.abspath(self.worktree)
-        (self.worktree / "cypress" / "e2e").mkdir(parents=True)
-        (self.worktree / ".git").write_text("gitdir: ../../.git/worktrees/e2e\n", encoding="utf-8")
         self.write_spec(SPEC_OK)
         (self.run_dir / "automation").mkdir()
         self.reports = 0
 
+    def make_worktree(self) -> None:
+        """Offline stand-in for a linked worktree (git never runs in these tests)."""
+        (self.worktree / "cypress" / "e2e").mkdir(parents=True)
+        (self.worktree / ".git").write_text("gitdir: ../../.git/worktrees/e2e\n", encoding="utf-8")
+
+    def ledger_mutate(self, _ledger: dict, _run_dir: Path) -> None:
+        """Hook: subclasses reshape the publishable ledger before verdict + judge run."""
+
+    def run_mutate(self, run: dict) -> None:
+        _l3_run(run)
+
     def tearDown(self):
         self._tmp.cleanup()
+
+    def mr_file(self) -> tuple[str, str]:
+        """--mr-description: the MR description read back from GitLab (here: the one record-push built)."""
+        return "--mr-description", str(self.run_dir / "automation" / "mr.md")
 
     def write_spec(self, text: str, name: str = E2E_SPEC) -> None:
         (self.worktree / name).write_text(text, encoding="utf-8")
@@ -397,10 +415,10 @@ class _AutomationRepo(ReasonAssertions):
 class AutomationFlowTests(_AutomationRepo):
     def test_full_flow_records_mr_and_feeds_preview(self):
         plan = self.ok("plan", "--title", "Save form")
-        self.assertEqual(plan["branch"], "qa/42-save-form")
+        self.assertEqual(plan["branch"], FLOW_BRANCH)
         self.assertEqual(plan["argv"], [
             ["git", "-C", self.wt_abs, "fetch", "origin", "main"],
-            ["git", "-C", self.wt_abs, "switch", "--no-track", "-c", "qa/42-save-form", "origin/main"]])
+            ["git", "-C", self.wt_abs, "switch", "--no-track", "-c", FLOW_BRANCH, "origin/main"]])
         self.ok("specs", "--spec", E2E_SPEC)
         self.assertFalse(self.green()["stability"]["stable"])
         self.assertTrue(self.green()["stability"]["stable"])
@@ -410,16 +428,16 @@ class AutomationFlowTests(_AutomationRepo):
         self.assertEqual(commit["argv"][1][:5], ["git", "-C", self.wt_abs, "commit", f"--message={commit['message']}"])
         push = self.ok("record-commit", "--sha", "a" * 40)["argv"]
         self.assertEqual(push, [["git", "-C", self.wt_abs, "push", "--set-upstream", "origin",
-                                 "refs/heads/qa/42-save-form:refs/heads/qa/42-save-form"]])
+                                 f"refs/heads/{FLOW_BRANCH}:refs/heads/{FLOW_BRANCH}"]])
         mr = self.ok("record-push")
         description = (self.run_dir / "automation" / "mr.md").read_text(encoding="utf-8")
         self.assertEqual((mr["title"], mr["source_branch"], mr["target_branch"]),
-                         ("test(e2e): cobrir salvamento", "qa/42-save-form", "main"))
+                         ("test(e2e): cobrir salvamento", FLOW_BRANCH, "main"))
         self.assertIn("Stability: 2 consecutive green runs on these specs, runner retries 0", description)
         self.assertIn("Lint: 0 findings; rules enforced: raw-selector, fixed-wait, force-action, cypress-env, "
                       "focused-or-skipped, uncaught-exception", description)
         self.assertTrue(description.rstrip().endswith("Related to group/app#42"))
-        self.ok("record-mr", "--iid", "5", "--url", MR_URL)
+        self.ok("record-mr", "--iid", "5", "--url", MR_URL, *self.mr_file())
         self.mark_q8("passed")
         code, payload = run_gate(["--check-run", str(self.run_dir / "run.json")])
         self.assertEqual(code, 0, payload)
@@ -625,15 +643,15 @@ class AutomationFlowTests(_AutomationRepo):
     def test_mr_rules(self):
         self.to_commit()
         self.ok("record-commit", "--sha", "a" * 40)
-        self.refused("branch not pushed", "record-mr", "--iid", "5", "--url", MR_URL)
+        self.refused("branch not pushed", "record-mr", "--iid", "5", "--url", MR_URL, *self.mr_file())
         self.ok("record-push")
-        self.refused("merge_requests/6", "record-mr", "--iid", "6", "--url", MR_URL)
+        self.refused("merge_requests/6", "record-mr", "--iid", "6", "--url", MR_URL, *self.mr_file())
         mr = self.run_dir / "automation" / "mr.md"
         mr.write_text(mr.read_text(encoding="utf-8") + "edited\n", encoding="utf-8")
-        self.refused("mr.md stale or edited", "record-mr", "--iid", "5", "--url", MR_URL)
+        self.refused("mr.md stale or edited", "record-mr", "--iid", "5", "--url", MR_URL, *self.mr_file())
         self.ok("record-push")
-        self.ok("record-mr", "--iid", "5", "--url", MR_URL)
-        self.refused("MR already recorded", "record-mr", "--iid", "5", "--url", MR_URL)
+        self.ok("record-mr", "--iid", "5", "--url", MR_URL, *self.mr_file())
+        self.refused("MR already recorded", "record-mr", "--iid", "5", "--url", MR_URL, *self.mr_file())
         self.refused("MR already recorded", "record-push")
 
     def test_run_json_branch_edited_to_protected_is_refused(self):
@@ -810,7 +828,7 @@ class AutomationProbeTests(_AutomationRepo):
         self.ok("record-review", "--verdict", "Approved", "--score", "10")
         self.write_spec(SPEC_OK + "cy.wait(300)\n", support)
         self.ok("specs", "--spec", E2E_SPEC, "--spec", support)
-        self.refused(f"lint {support}:6 fixed-wait", "record-review", "--verdict", "Approved", "--score", "10")
+        self.refused(f"lint {support}:7 fixed-wait", "record-review", "--verdict", "Approved", "--score", "10")
 
     def test_subject_mention_refused(self):
         self.to_review()

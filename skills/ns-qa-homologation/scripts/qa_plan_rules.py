@@ -203,7 +203,7 @@ def _issue_line_errors(acceptance: dict, issue_lines: dict) -> list[str]:
     return errors + _source_problems(acceptance, issue_lines["checklist"])
 
 
-def _issue_line_summary(acceptance: dict, issue_lines: dict) -> dict:
+def issue_line_summary(acceptance: dict, issue_lines: dict) -> dict:
     cited, excluded = _line_refs(acceptance)
     ids = [item["id"] for item in issue_lines["lines"]]
     return {"total": len(ids), "covered": sum(1 for line in ids if line in cited),
@@ -235,5 +235,5 @@ def check_plan(
         report.errors.extend(_card_field_errors(plan))
     if issue_lines is not None:
         report.errors.extend(_issue_line_errors(acceptance, issue_lines))
-        report.summary["issue_lines"] = _issue_line_summary(acceptance, issue_lines)
+        report.summary["issue_lines"] = issue_line_summary(acceptance, issue_lines)
     return report

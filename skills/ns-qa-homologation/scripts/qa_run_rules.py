@@ -12,6 +12,7 @@ from typing import Callable
 
 from qa_automation_rules import run_automation_problems
 from qa_common import embeds_run_id, find_duplicates
+from qa_resume import run_problems as resume_problems
 from qa_schema_lite import SchemaLite
 
 PUBLISH_ANYWAY = "publish_anyway"  # below_min_score: publish the comment, no result status
@@ -225,6 +226,7 @@ _CHECKS: tuple[_Check, ...] = (
     _approval_pauses,
     _publication_consistency,
     run_automation_problems,
+    resume_problems,
 )
 
 

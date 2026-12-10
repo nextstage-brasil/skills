@@ -264,6 +264,11 @@ def _e2e_errors(data: dict) -> list[str]:
     execution = data.get("execution") or {}
     git = execution.get("e2e_git")
     errors = git_profile_problems(git, _PLACEHOLDER.match) if isinstance(git, dict) else []
+    pattern = git.get("branch_pattern") if isinstance(git, dict) else None
+    if (data.get("autonomy_level") == AUTOMATION_LEVEL and isinstance(pattern, str) and not _PLACEHOLDER.match(pattern)
+            and "{run_id}" not in pattern):
+        errors.append("execution.e2e_git.branch_pattern must contain {run_id} at L3: one E2E branch per run, so a "
+                      "re-homologation of the same issue never reuses a branch or MR (e.g. qa/{iid}-{run_id})")
     root = execution.get("e2e_root")
     if data.get("autonomy_level") == AUTOMATION_LEVEL and isinstance(root, str) and not _PLACEHOLDER.match(root):
         problem = repo_path_problem(normalize_repo_path(root), "e2e_root")

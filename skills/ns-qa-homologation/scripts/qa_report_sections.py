@@ -13,6 +13,8 @@ from typing import Callable
 from qa_artifacts import evidence_folder
 from qa_i18n import Labels
 from qa_markdown import blocks, cell, code, details, slot, table, text
+from qa_report_rounds import commit_rows, cross_check_value, fix_diff_blocks, got_value, issue_scope_lines
+from qa_report_rounds import rerun_tag, rounds_block
 from qa_summary import Summary, summary_block
 
 STATUS_ORDER = ("pass", "fail", "flaky", "blocked", "not_run")
@@ -22,8 +24,8 @@ _ENVIRONMENT = ("ENV", "DATA")
 _DEV_STATUSES = ("fail", "flaky")
 _SHA_PREFIX = 12
 _RERUN = {
-    "cypress": "npx cypress run --spec {spec} --env grepTags=@{scenario}",
-    "playwright": 'npx playwright test {spec} -g "@{scenario}"',
+    "cypress": "npx cypress run --spec {spec} --env grepTags={tag}",
+    "playwright": 'npx playwright test {spec} -g "{tag}"',
 }
 
 
@@ -103,7 +105,8 @@ def _section_summary(view: ReportView, slots: dict[str, str]) -> list[str]:
         derived = sum(1 for item in view.criteria.values() if item["source"] == "derived")
         counts = labels.text("plan_counts", criteria=len(view.criteria), derived=derived,
                              scenarios=len(plan["scenarios"]), areas=len(plan["areas"]))
-        return blocks(heading, [f"- {counts}", f"- {labels.text('plan_only')}", *_level_lines(view)], conclusion)
+        return blocks(heading, [f"- {counts}", f"- {labels.text('plan_only')}", *issue_scope_lines(view),
+                                *_level_lines(view)], conclusion)
     results = view.results.values()
     proven = sum(1 for item in results if item["status"] == "pass")
     failing = [item for item in view.scenarios if item["status"] != "pass"]
@@ -113,7 +116,8 @@ def _section_summary(view: ReportView, slots: dict[str, str]) -> list[str]:
     local = []
     if view.inputs.run["level"]["effective"] == "L1":  # nothing is published at L1: the report states results
         local = summary_block(Summary.from_results(view.inputs.verdict, view.inputs.judgment), labels)
-    return blocks(heading, local, [f"- {counts}", f"- {_actions(view)}", *_level_lines(view)], conclusion)
+    return blocks(heading, local, [f"- {counts}", f"- {_actions(view)}", *issue_scope_lines(view),
+                                   *_level_lines(view)], conclusion)
 
 
 # --- §2 failure cards -----------------------------------------------------------------------------------------
@@ -148,17 +152,12 @@ def _expected(view: ReportView, scenario: dict, planned: dict) -> str:
     return " · ".join(parts)
 
 
-def _got(scenario: dict) -> str:
-    failures = [item["failure"] for item in scenario["history"] if item["outcome"] == "fail" and item.get("failure")]
-    return code(failures[-1]) if failures else ""
-
-
 def _rerun(view: ReportView, scenario: dict) -> str:
     template = _RERUN.get(view.inputs.runner)
     specs = [item["spec"] for item in scenario["history"] if item.get("spec")]
     if scenario["lane"] != "runner" or template is None or not specs:
         return ""
-    return code(template.format(spec=specs[-1], scenario=scenario["id"]))
+    return code(template.format(spec=specs[-1], tag=rerun_tag(view, scenario["id"])))
 
 
 def _reproduced(view: ReportView, scenario: dict) -> str:
@@ -220,11 +219,14 @@ def _card(view: ReportView, scenario: dict, slots: dict[str, str]) -> list[str]:
         ("card_data", _test_data(view, scenario["id"])),
         ("card_steps", _steps(planned)),
         ("card_expected", _expected(view, scenario, planned)),
-        ("card_got", _got(scenario)),
+        ("card_got", got_value(view, scenario)),
         ("card_rerun", _rerun(view, scenario)),
         ("card_reproduced", _reproduced(view, scenario)),
         ("card_cause", cell(_cause(view, scenario))),
     ]
+    cross_check = cross_check_value(view, scenario)
+    if cross_check:
+        rows.append(("card_cross_check", cross_check))
     if scenario.get("blocked_reason"):
         rows.insert(6, ("card_reason", cell(scenario["blocked_reason"])))
     body_rows = [[cell(labels.text(key)), value or "—"] for key, value in rows]
@@ -233,7 +235,8 @@ def _card(view: ReportView, scenario: dict, slots: dict[str, str]) -> list[str]:
     note = f"card-note:{scenario['id']}"
     evidence = details(text(labels.text("evidence_count", count=len(scenario["evidence"]))),
                        _evidence_table(view, scenario)) if scenario["evidence"] else []
-    body = blocks(table(["", ""], body_rows), slot(note, slots.get(note, "")), evidence, _technical(view, scenario))
+    body = blocks(table(["", ""], body_rows), slot(note, slots.get(note, "")), fix_diff_blocks(view, scenario),
+                  evidence, _technical(view, scenario))
     return details(summary, body, is_open=True)
 
 
@@ -388,6 +391,7 @@ def _environment_block(view: ReportView) -> list[str]:
         ("row_resets", str(environment["resets"])),
         ("row_mr_commit", code(mr["commit"]) if mr.get("commit") else ""),
         ("row_ancestry", proof),
+        *commit_rows(view),
     ])
 
 
@@ -478,7 +482,7 @@ def _section_technical(view: ReportView) -> list[str]:
                                                ("row_mr", code(mr["ref"]) if mr.get("ref") else "")])
     parts = [issues, _run_block(view), _plan_block(view)]
     if view.executed:
-        parts = [_environment_block(view), *parts, _verdict_block(view), _history_block(view),
+        parts = [_environment_block(view), *parts, _verdict_block(view), _history_block(view), rounds_block(view),
                  _findings_block(view), _glossary_block(view)]
     return blocks([f"## 7. {labels.text('s7')}"], *parts)
 

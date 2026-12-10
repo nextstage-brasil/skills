@@ -43,7 +43,6 @@ _MENTION = re.compile(r"(?<![\w`])@[A-Za-z0-9_][A-Za-z0-9_./-]*")  # GitLab user
 _AUTHOR_NAME = re.compile(r"^[^<>\x00-\x1f\x7f]{1,100}$")
 _AUTHOR_EMAIL = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+$")
 _MR_URL = re.compile(r"^https?://[A-Za-z0-9.-]+(?::[0-9]{1,5})?/[A-Za-z0-9._/-]+/-/merge_requests/([0-9]{1,9})$")
-REPORT_PATH = re.compile(r"^automation/[A-Za-z0-9][A-Za-z0-9._-]*\.xml$")
 REPORT_DIR = "automation"
 # Emitted git argv: allowed subcommands, and flags that are never emitted (defense in depth).
 IN_REPO_ROOT = "."  # run.json repo_root of the E2E worktree when e2e_root is a folder of the product repo
@@ -383,6 +382,21 @@ def mr_text(run: dict, plan: dict, prefix: str, reviewer: str, green_runs: int) 
     description = "\n".join(lines)
     _validate_description(description, run)
     return title, description
+
+
+_MARKER_RUN = re.compile(re.escape(MARKER_PREFIX) + r"([^;\s>]*)")
+
+
+def mr_marker_problem(description: str, run_id: str) -> str | None:
+    """The MR read back from GitLab belongs to this run: its description carries this run's marker, no other."""
+    runs = sorted(set(_MARKER_RUN.findall(description)))
+    if not runs:
+        return "MR description has no ns-qa run marker: not the MR built by record-push (find it by source branch)"
+    others = [item for item in runs if item != run_id]
+    if others:
+        return (f"MR description carries the marker of run(s) {', '.join(others)}: an E2E MR of another run is never "
+                "recorded for this one")
+    return None if e2e_marker(run_id) in description else "MR description lacks this run's e2e marker"
 
 
 def _validate_description(description: str, run: dict) -> None:

@@ -62,7 +62,7 @@ execution:
   e2e_authoring: auto             # auto | repo-local | ns-e2e-tests
   e2e_git:                        # required at L3 (Q8 automation MR)
     base_branch: <e2e-base-branch>
-    branch_pattern: "qa/{iid}-{slug}"   # placeholders {iid} {run_id} {slug}; {iid} or {run_id} required
+    branch_pattern: "qa/{iid}-{run_id}"   # placeholders {iid} {run_id} {slug}; {iid} or {run_id} required; L3: {run_id} required
     commit_prefix: "test(e2e):"
     commit_language: en           # E2E repo commit convention (BCP 47)
     remote: origin

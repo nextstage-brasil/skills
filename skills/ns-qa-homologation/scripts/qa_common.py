@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 
 # Skill version (SKILL.md metadata.version; sync test). run.json `skill_version` = the version that created the
 # run: fields added by a version are required only in runs that record it (older run dirs stay resumable).
-SKILL_VERSION = "0.8.0"
+SKILL_VERSION = "0.9.0"
 _VERSION = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)$")
 
 # Resource ids are interpolated into commands (docker, git, stack tools): the
@@ -22,11 +22,11 @@ _VERSION = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)$")
 RESOURCE_ID_PATTERN = r"^(?!.*\.\.)[A-Za-z0-9.][A-Za-z0-9._/:@+-]*$"
 _RUN_ID = re.compile(r"^([0-9]+)-([0-9]{8})T([0-9]{4})Z$")
 
-# Evidence layout (relative to the run dir): JUnit reports under results/, every
-# per-scenario capture under evidence/ as S-<n>-<seq>-<slug>.<ext> (qa_evidence.py).
+# Evidence layout (relative to the run dir): JUnit reports under results/ (one file, or a round folder
+# results/<round>/ of files), every per-scenario capture under evidence/ as S-<n>-<seq>-<slug>.<ext> (qa_evidence.py).
 ID_DIGITS = "[0-9]{1,6}"  # S-n / AC-n / F-n / seq: bounded so int() never sees a huge digit run
 JUNIT_KIND = "junit"
-JUNIT_PATH = re.compile(r"^results/[A-Za-z0-9][A-Za-z0-9._-]*\.xml$")
+JUNIT_PATH = re.compile(r"^results/(?:[A-Za-z0-9][A-Za-z0-9._-]*/)?[A-Za-z0-9][A-Za-z0-9._-]*\.xml$")
 CAPTURE_PATH = re.compile(rf"^evidence/(S-{ID_DIGITS})-([0-9]{{2,6}})-([a-z0-9]+(?:-[a-z0-9]+)*)\.([a-z0-9]+)$")
 _HASH_CHUNK_BYTES = 1024 * 1024
 CAPTURE_EXTENSIONS = {
@@ -35,6 +35,8 @@ CAPTURE_EXTENSIONS = {
     "network": ("har", "json"),
     "runner_video": ("mp4", "webm"),
 }
+ASSERTION_KIND = "assertion"  # what a browser check verified (qa_assertions.py); not a capture of evidence.capture
+EVIDENCE_EXTENSIONS = {**CAPTURE_EXTENSIONS, ASSERTION_KIND: ("json",)}  # every per-scenario evidence kind
 
 
 # Scenario statuses that prove the scenario actually ran (verdict, judge, ledger lane rules).
@@ -151,15 +153,15 @@ def load_json(path: Path) -> object:
 def evidence_path_problem(kind: str, path: str, scenario_id: str) -> str | None:
     """Why a ledger evidence path breaks the layout for its kind and owning scenario (None = fine)."""
     if kind == JUNIT_KIND:
-        return None if JUNIT_PATH.match(path) else f"junit path {path} must be results/<name>.xml"
+        return None if JUNIT_PATH.match(path) else f"junit path {path} must be results/<name>.xml or results/<round>/<name>.xml"
     match = CAPTURE_PATH.match(path)
     if not match:
         return f"{kind} path {path} must be evidence/S-<n>-<seq>-<slug>.<ext>"
     owner, _seq, _slug, extension = match.groups()
     if owner != scenario_id:
         return f"{kind} path {path} names {owner}, not {scenario_id}"
-    if extension not in CAPTURE_EXTENSIONS[kind]:
-        return f"{kind} path {path}: extension .{extension} not in {', '.join(CAPTURE_EXTENSIONS[kind])}"
+    if extension not in EVIDENCE_EXTENSIONS[kind]:
+        return f"{kind} path {path}: extension .{extension} not in {', '.join(EVIDENCE_EXTENSIONS[kind])}"
     return None
 
 

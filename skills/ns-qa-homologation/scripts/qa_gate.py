@@ -10,12 +10,14 @@ Modes (exactly one):
                          must match the ledger scenarios ("plan_checked"); required once
                          RUN_DIR/run.json shows Q4 passed
   --check-run PATH       run.json manifest (schema + run-owned resource rules)
+  --check-resume PATH    run.json of an earlier run of the same dev issue + --mr-head SHA|none (MR head read now):
+                         action resume / superseded (marks run.json superseded) / done (scripts/qa_resume.py)
   --check-env PATH       stdout JSON of one qa-env subcommand (optional --run-id)
   --verdict PATH         Q7 verdict of qa-ledger.json (needs --profile); ledger must pass
                          --check-ledger first; writes RUN_DIR/verdict.json (references/verdict-rubric.md)
 
 Exit codes:
-  0  consistent (ledger may report blocked=true; run may report paused=true); verdict computed
+  0  consistent (ledger may report blocked=true; run may report paused=true); verdict computed; resume decided
   2  rejected: plan, ledger, run manifest or qa-env output inconsistent; reasons in JSON "errors"
   3  invalid input: invalid profile, unreadable/unparseable file, bad usage
 Exit 1 is never returned by design (unlike ns-judge, where 1 = skip scripts);
@@ -26,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -48,13 +51,14 @@ from qa_artifacts import (  # noqa: E402
     require_profile_pin,
     run_created_since,
 )
-from qa_common import InvalidInput, Rejected, write_json_atomic  # noqa: E402
+from qa_common import InvalidInput, Rejected, utc_timestamp, write_json_atomic  # noqa: E402
 from qa_env_rules import check_env_output  # noqa: E402
 from qa_issue_lines import ISSUE_LINES_FILE, ISSUE_LINES_SINCE, rederive  # noqa: E402
 from qa_output import Output, add_verbose  # noqa: E402
 from qa_plan_rules import check_plan  # noqa: E402
 from qa_policy import load_policy  # noqa: E402
 from qa_profile_rules import check_profile  # noqa: E402
+from qa_resume import NO_MR, SUPERSEDED, decide, mark_superseded  # noqa: E402
 from qa_run_rules import check_run  # noqa: E402
 from qa_schema_lite import SchemaLiteError, load_schema  # noqa: E402
 from qa_verdict_rules import evaluate  # noqa: E402
@@ -63,6 +67,7 @@ from qa_yaml_lite import YamlLiteError  # noqa: E402
 EXIT_OK = 0
 EXIT_REJECTED = 2
 EXIT_INVALID = 3
+_SHA = re.compile(r"^[0-9a-f]{7,64}$")
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 
 
@@ -158,6 +163,22 @@ def _run_manifest(args: argparse.Namespace) -> tuple[int, dict]:
     return (EXIT_OK if not report.errors else EXIT_REJECTED), report.as_dict()
 
 
+def _run_resume(args: argparse.Namespace) -> tuple[int, dict]:
+    """May the run continue? The MR head moved (or appeared / vanished) -> superseded, recorded in run.json."""
+    if args.mr_head is None or not (args.mr_head == NO_MR or _SHA.match(args.mr_head)):
+        raise InvalidInput(f"--check-resume needs --mr-head <commit sha read with read_merge_request> or {NO_MR}")
+    path = Path(args.check_resume)
+    run = read_json(path, "run")
+    report = check_run(run, load_schema(TEMPLATES / "qa-run.schema.json"))
+    if report.errors:
+        return EXIT_REJECTED, {"ok": False, "errors": [f"run.json {error}" for error in report.errors]}
+    decision = decide(run, args.mr_head)
+    if decision.action == SUPERSEDED and "superseded" not in run:
+        mark_superseded(run, args.mr_head, utc_timestamp())
+        write_json_atomic(path, run)
+    return EXIT_OK, {"ok": True, "errors": [], **decision.as_dict()}
+
+
 def _run_env(args: argparse.Namespace) -> tuple[int, dict]:
     report = check_env_output(
         read_json(Path(args.check_env), "qa-env output"),
@@ -172,6 +193,7 @@ _MODES = {
     "check_plan": ("plan", _run_plan),
     "check_ledger": ("ledger", _run_ledger),
     "check_run": ("run", _run_manifest),
+    "check_resume": ("resume", _run_resume),
     "check_env": ("env", _run_env),
     "verdict": ("verdict", _run_verdict),
 }
@@ -185,6 +207,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     group.add_argument("--check-plan", metavar="RUN_DIR")
     group.add_argument("--check-ledger", metavar="LEDGER_JSON")
     group.add_argument("--check-run", metavar="RUN_JSON")
+    group.add_argument("--check-resume", metavar="RUN_JSON")
     group.add_argument("--check-env", metavar="QA_ENV_OUTPUT_JSON")
     group.add_argument("--verdict", metavar="LEDGER_JSON")
     parser.add_argument("--profile", metavar="PROFILE_MD", help="--verdict: QA profile (verdict.*, execution.runner)")
@@ -192,6 +215,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--evidence-dir", metavar="RUN_DIR",
                         help="run dir that ledger evidence/JUnit paths are relative to (default: ledger dir)")
     parser.add_argument("--run-id", help="--check-env: expected run_id")
+    parser.add_argument("--mr-head", help=f"--check-resume: MR head sha read now, or {NO_MR}")
     add_verbose(parser)
     return parser.parse_args(argv)
 

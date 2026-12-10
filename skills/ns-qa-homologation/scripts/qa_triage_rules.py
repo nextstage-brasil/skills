@@ -6,6 +6,12 @@ returns the decision for its last run. Objective signals decide first (health,
 infra/data/spec signals, alternating results); the agent's ``suggested_class``
 only decides the residue (TEST vs PRODUCT). Shared by qa_triage.py (runtime
 decision) and qa_ledger_rules.py (recorded status/triage must match the replay).
+
+Cross-check (run created by any version; field absent = no change): the run that confirms a PRODUCT defect may carry
+``cross_check`` (the scenario steps repeated in the browser lane): ``not_reproduced`` reclassifies it TEST
+(fix_spec), ``inconclusive`` stalls, ``confirmed`` / ``no_tool`` keep the fail. Strict replay (runs created by
+0.9.0+): inside a window that already holds a healthy failure suggested PRODUCT, a later TEST suggestion without
+the objective signal ``spec_error`` stalls: the human decides, the spec is never "fixed" until it passes.
 """
 
 from __future__ import annotations
@@ -21,6 +27,7 @@ DATA_MAX_RESEEDS = 2  # per scenario
 TEST_MAX_FIXES = 3  # per scenario
 FLAKY_RUNS = 3  # unchanged runs that confirm a flaky scenario
 PRODUCT_MIN_REPRODUCTIONS = 2  # healthy-env reproductions before a PRODUCT finding
+CROSS_CHECKS = ("confirmed", "not_reproduced", "inconclusive", "no_tool")  # ledger history[].cross_check
 
 _RECORD = "record"
 STOP_RUN = "stop_run"
@@ -87,6 +94,7 @@ class _Replay:
     history: list[dict]
     run_env_resets: int
     last_class: str | None = None
+    strict: bool = False
 
     def count_changes(self, upto: int, change: str) -> int:
         return sum(1 for attempt in self.history[: upto + 1] if attempt["change"] == change)
@@ -179,12 +187,26 @@ def _decide_product(state: _Replay, upto: int) -> Decision:
     reproductions = counters["reproductions"]
     cap = _cap("PRODUCT", reproductions, PRODUCT_MIN_REPRODUCTIONS)
     if reproductions < PRODUCT_MIN_REPRODUCTIONS:
+        if "cross_check" in state.history[upto]:
+            raise TriageError(f"run {upto + 1}: cross_check belongs on the run that confirms the defect "
+                              f"({PRODUCT_MIN_REPRODUCTIONS} healthy reproductions), not before")
         reason = f"suspected product defect: reproduce unchanged ({reproductions}/{PRODUCT_MIN_REPRODUCTIONS})"
         return Decision(_REPRODUCE, "PRODUCT", reason,
                         class_source="agent", cap=cap, counters=counters)
+    cross_check = state.history[upto].get("cross_check")
+    if cross_check == "not_reproduced":
+        return _decide_capped(state, upto, _TEST, "cross_check")
+    if cross_check == "inconclusive":
+        return Decision(_STALL, "PRODUCT", "cross-check inconclusive: stop and ask the human", counters=counters)
     reason = f"product defect reproduced {reproductions}x on a healthy environment: record finding"
     return Decision(_RECORD, "PRODUCT", reason,
                     status="fail", class_source="agent", cap=cap, counters=counters)
+
+
+def _product_suspected_before(state: _Replay, upto: int) -> bool:
+    """The current window already holds a healthy failure suggested PRODUCT (before run `upto`)."""
+    window = state.window(upto)[:-1]
+    return any(_is_product_reproduction(attempt) for attempt in window)
 
 
 def _decide_failure(state: _Replay, upto: int, is_last: bool) -> Decision | None:
@@ -206,6 +228,9 @@ def _decide_residue(state: _Replay, upto: int) -> Decision:
     if set(attempt["signals"]) & TEST_SIGNALS:
         return _decide_capped(state, upto, _TEST, "signal")
     if attempt["suggested_class"] == "TEST":
+        if state.strict and _product_suspected_before(state, upto):
+            return Decision(_STALL, state.last_class, "PRODUCT suspected earlier in this window: TEST needs the "
+                            "objective signal spec_error; stop and ask the human", counters=state.counters(upto))
         return _decide_capped(state, upto, _TEST, "agent")
     if attempt["suggested_class"] == "PRODUCT":
         return _decide_product(state, upto)
@@ -229,6 +254,8 @@ def _decide(state: _Replay, upto: int, is_last: bool) -> Decision:
 def _check_shape(attempt: dict, run: int) -> None:
     if attempt["outcome"] == "pass" and (attempt["signals"] or attempt["suggested_class"] is not None):
         raise TriageError(f"run {run}: a pass carries no failure signals or suggested_class")
+    if "cross_check" in attempt and (attempt["outcome"] != "fail" or attempt["suggested_class"] != "PRODUCT"):
+        raise TriageError(f"run {run}: cross_check only on a failed run suggested PRODUCT")
 
 
 def _check_follows(previous: Decision | None, attempt: dict, run: int) -> None:
@@ -251,8 +278,9 @@ def _check_follows(previous: Decision | None, attempt: dict, run: int) -> None:
         )
 
 
-def replay(history: list[dict], run_env_resets: int) -> Decision:
-    """Decision for the last run of a schema-valid history. Raises TriageError on protocol breaks."""
+def replay(history: list[dict], run_env_resets: int, strict: bool = False) -> Decision:
+    """Decision for the last run of a schema-valid history. Raises TriageError on protocol breaks.
+    strict = run created by 0.9.0+ (PRODUCT suspicion locks TEST behind spec_error)."""
     if not history:
         raise TriageError("history is empty: nothing to triage")
     env_resets_in_history = sum(1 for attempt in history if attempt["change"] == "env_reset")
@@ -260,7 +288,7 @@ def replay(history: list[dict], run_env_resets: int) -> Decision:
         raise TriageError(
             f"{env_resets_in_history} env_reset run(s) in history > environment.resets {run_env_resets}"
         )
-    state = _Replay(history=history, run_env_resets=run_env_resets)
+    state = _Replay(history=history, run_env_resets=run_env_resets, strict=strict)
     decision: Decision | None = None
     for index, attempt in enumerate(history):
         run = index + 1

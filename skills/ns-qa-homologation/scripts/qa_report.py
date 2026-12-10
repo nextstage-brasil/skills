@@ -50,6 +50,7 @@ from qa_ledger_rules import ledger_fingerprint  # noqa: E402
 from qa_markdown import read_slots  # noqa: E402
 from qa_output import Output, add_verbose  # noqa: E402
 from qa_profile_rules import load_valid_profile  # noqa: E402
+from qa_report_facts import load_facts  # noqa: E402
 from qa_report_rules import KeptResources, ReportInputs, check, render, slot_names  # noqa: E402
 from qa_run_rules import check_run  # noqa: E402
 from qa_schema_lite import SchemaLiteError, load_schema  # noqa: E402
@@ -117,7 +118,7 @@ def load_report_inputs(run_dir: Path, profile: Path, repo: Path, cleanup_plan: P
     inputs = ReportInputs(run=run, acceptance=acceptance, plan=plan, skill_version=SKILL_VERSION,
                           runner=data["execution"]["runner"], ledger=ledger, verdict=verdict, judgment=judgment,
                           env=_optional_json(run_dir / ENV_FILE), ancestry=_optional_json(run_dir / ANCESTRY_FILE),
-                          kept=kept)
+                          kept=kept, facts=load_facts(run_dir, acceptance, ledger))
     return inputs, Labels.for_tag(data["language"])
 
 

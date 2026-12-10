@@ -14,7 +14,9 @@ from functools import cached_property
 from pathlib import Path
 from typing import Callable
 
-from qa_cites import decision_problems
+from qa_assertions import load as load_assertion
+from qa_cites import Proofs, decision_problems
+from qa_confirm_rules import CONFIRM_CHECKS
 from qa_common import (
     EXECUTED_STATUSES,
     JUNIT_KIND,
@@ -27,7 +29,10 @@ from qa_common import (
     load_json,
     version_tuple,
 )
-from qa_junit_rules import JunitCase, ScenarioResult, load_junit, map_cases, scenario_result
+from qa_junit_rules import RESULTS_DIR, JunitCase, ScenarioResult, TagScope, map_cases, parse_reports, scenario_result
+from qa_junit_sets import read_set, resolve_any
+from qa_round_rules import ROUND_CHECKS
+from qa_rounds import ROUNDS_SINCE
 from qa_schema_lite import SchemaLite
 from qa_triage_rules import PRODUCT_MIN_REPRODUCTIONS, STOP_RUN, Decision, TriageError, replay
 
@@ -115,6 +120,15 @@ class _LedgerContext:
     def scenarios(self) -> list[dict]:
         return self.ledger["scenarios"]
 
+    @property
+    def strict(self) -> bool:
+        """Run created by 0.9.0+: runner rounds, issue-scoped tags, strict triage replay."""
+        return self.since(ROUNDS_SINCE)
+
+    @cached_property
+    def tag_scope(self) -> TagScope:
+        return TagScope.for_issue(self.ledger["issue"]["dev"], scoped=self.strict)
+
     @cached_property
     def replays(self) -> dict[str, Decision | TriageError | None]:
         """Triage replay per scenario id: Decision, protocol error, or None (no run recorded)."""
@@ -124,14 +138,16 @@ class _LedgerContext:
                 results[scenario["id"]] = None
                 continue
             try:
-                results[scenario["id"]] = replay(scenario["history"], self.ledger["environment"]["resets"])
+                results[scenario["id"]] = replay(scenario["history"], self.ledger["environment"]["resets"],
+                                                 strict=self.strict)
             except TriageError as exc:
                 results[scenario["id"]] = exc
         return results
 
     @cached_property
     def _junit_cases(self) -> dict[str, dict[str, list[JunitCase]] | str]:
-        """Per JUnit file cited by a run or a scenario: {scenario id: its test cases}, or why it cannot be read."""
+        """Per JUnit round (file or folder) cited by a run, and per JUnit file cited as evidence: {scenario id: its
+        test cases}, or why it cannot be read."""
         sources = {attempt["source"] for scenario in self.scenarios for attempt in scenario["history"]
                    if "source" in attempt}
         sources |= {entry["path"] for scenario in self.scenarios for entry in scenario["evidence"]
@@ -139,10 +155,22 @@ class _LedgerContext:
         cases: dict[str, dict[str, list[JunitCase]] | str] = {}
         for source in sorted(sources):
             try:
-                cases[source] = map_cases(load_junit(self.run_dir, source), self.scenarios)[0]
+                raws = read_set(self.run_dir, resolve_any(self.run_dir, source, RESULTS_DIR))
+                cases[source] = map_cases(parse_reports(raws, self.tag_scope), self.scenarios, self.tag_scope)[0]
             except (Rejected, InvalidInput) as exc:
                 cases[source] = "; ".join(exc.errors)
         return cases
+
+    def round_files(self, source: str) -> tuple[str, ...] | str:
+        """Report files of a round source as they are on disk now, or why they cannot be listed."""
+        try:
+            return resolve_any(self.run_dir, source, RESULTS_DIR).files
+        except (Rejected, InvalidInput) as exc:
+            return "; ".join(exc.errors)
+
+    def proofs(self) -> Proofs:
+        return Proofs(cases_of=self.cases_of, tag=self.tag_scope.tag,
+                      assertion_of=lambda ref: load_assertion(self.run_dir, ref))
 
     def cases_of(self, source: str) -> dict[str, list[JunitCase]] | str:
         return self._junit_cases.get(source, f"{source} not cited by the ledger")
@@ -259,8 +287,14 @@ def _source_problem(ctx: _LedgerContext, scenario: dict, attempt: dict, cited: s
         return None
     if scenario["lane"] != "runner":
         return f"source {source}: browser lane runs cite no junit"
-    if source not in cited:
+    if not source.endswith("/") and source not in cited:
         return f"source {source} is not a junit evidence of this scenario"
+    files = ctx.round_files(source)
+    if isinstance(files, str):
+        return f"source {source} unreadable: {files}"
+    uncited = [path for path in files if path not in cited]
+    if uncited:
+        return f"source {source}: {', '.join(uncited)} not a junit evidence of this scenario (a round is cited whole)"
     results = ctx.junit_results[source]
     if isinstance(results, str):
         return f"source {source} unreadable: {results}"
@@ -453,7 +487,7 @@ def _adherence_consistency(ctx: _LedgerContext) -> list[str]:
         if scenario["status"] not in EXECUTED_STATUSES:
             errors.append(f"{where}: {item['scenario']} is {scenario['status']}; only executed scenarios are judged")
         if ctx.since(_CITES_SINCE) or "cites" in item:
-            errors.extend(f"{where}: {problem}" for problem in decision_problems(item, scenario, ctx.cases_of))
+            errors.extend(f"{where}: {problem}" for problem in decision_problems(item, scenario, ctx.proofs()))
     return errors
 
 
@@ -517,6 +551,8 @@ _CROSS_CHECKS: tuple[_Check, ...] = (
     _judge_rounds_sequence,
     _adherence_consistency,
     _mock_reason_consistency,
+    *ROUND_CHECKS,
+    *CONFIRM_CHECKS,
 )
 
 

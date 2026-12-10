@@ -44,10 +44,10 @@ Browser tool + capability detection: `browser-tools.md`.
 
 Under `execution.e2e_root`:
 
-1. **Tag:** spec titles containing exact token `@AC-n` or `@S-n` (dev-flow tag convention). Token match only.
+1. **Tag:** spec titles containing exact token `@<iid>:AC-n` / `@<iid>:S-n` of dev issue (dev-flow tag convention; bare `@AC-n` / `@S-n` = hint, may belong to another issue: confirm by reading spec). Token match only.
 2. **Route → spec map:** list navigations per spec (`cy.visit(` / `page.goto(` targets) → route; map routes of direct areas to specs.
 
-Record hits in `existing` as `"<spec path> (@AC-n)"` or `"<spec path> (route <path>)"`. Hit ≠ coverage proof: scenario stays in plan (reuse candidate at execution). No feature-word text search.
+Record hits in `existing` as `"<spec path> (@<iid>:AC-n)"` or `"<spec path> (route <path>)"`. Hit ≠ coverage proof: scenario stays in plan (reuse candidate at execution). No feature-word text search.
 
 `automate: true` → runner-lane scenario with no `existing` hit (input to Q8 at L3: `automation-handoff.md`).
 

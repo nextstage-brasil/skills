@@ -42,4 +42,4 @@ Never invent test ids absent from app contract; missing → report gap.
 
 ## Tags
 
-Test title carries exact tokens `@S-n` + one `@AC-n` per covered AC (title string, so JUnit names carry them); coexist with `@smoke` / `@regression`; never rename existing tags.
+Test title carries exact tokens `@<iid>:S-n` + one `@<iid>:AC-n` per covered AC (`<iid>` = dev issue number; title string, so JUnit names carry them); coexist with `@smoke` / `@regression`; never rename existing tags.

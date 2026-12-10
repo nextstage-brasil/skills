@@ -347,10 +347,10 @@ class CheckProfileTests(ReasonAssertions):
             "timeout zero": ({"timeouts: { up: 1800,": "timeouts: { up: 0,"}, "/environment/timeouts/up: below minimum 1"),
             "one stability run": ({"stability_runs: 2": "stability_runs: 1"}, "/execution/stability_runs: below minimum 2"),
             "branch pattern unknown placeholder": (
-                {'"qa/{iid}-{slug}"': '"qa/{iid}-{user}"'}, "execution.e2e_git: branch_pattern placeholder(s) user unknown"),
+                {'"qa/{iid}-{run_id}"': '"qa/{iid}-{user}"'}, "execution.e2e_git: branch_pattern placeholder(s) user unknown"),
             "branch pattern without id": (
-                {'"qa/{iid}-{slug}"': '"qa/{slug}"'}, "execution.e2e_git: branch_pattern must contain {iid} or {run_id}"),
-            "branch pattern option": ({'"qa/{iid}-{slug}"': '"--force{iid}"'}, "execution.e2e_git: branch_pattern renders an invalid branch"),
+                {'"qa/{iid}-{run_id}"': '"qa/{slug}"'}, "execution.e2e_git: branch_pattern must contain {iid} or {run_id}"),
+            "branch pattern option": ({'"qa/{iid}-{run_id}"': '"--force{iid}"'}, "execution.e2e_git: branch_pattern renders an invalid branch"),
             "base branch dotdot": ({"base_branch: filled-": "base_branch: a..b-"}, "execution.e2e_git: branch 'a..b-"),
             "remote option": ({"remote: origin": 'remote: "--upload-pack=x"'}, "execution.e2e_git: remote '--upload-pack=x' must match"),
             "protected not a name": ({"protected_branches: []": 'protected_branches: ["a b"]'},

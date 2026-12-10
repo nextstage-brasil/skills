@@ -40,3 +40,18 @@ Unknown id in profile → `--check-profile` warning; skipped.
 - Session: reuse when `auth.session_check` keys present; login via `auth.strategy` once; credentials never printed or captured.
 - PII masking via script channel before each screenshot (`execution-lanes.md` → Evidence). Script unavailable → screenshots stay local (`pii_scrubbed: false`) unless `pii_fields` empty.
 - Tool answers unexpectedly (unknown format, incoherent state) → stall (`failure-triage.md`), not a triage class.
+
+## Assertion records
+
+Screenshot shows screen; record shows what was checked. One JSON per check, written under `<run_dir>/raw/`, stored by `qa_evidence.py add --kind assertion` (always allowed; not an `evidence.capture` kind; secrets + e-mails redacted; schema: `scripts/qa_assertions.py`):
+
+| Key | Value |
+| --- | ----- |
+| step | plan step checked, one line ≤ 300 |
+| expect | expected result (AC / plan `expect`), one line ≤ 300 |
+| observed | what tool read, one line ≤ 300 (failure card "Got" when `match: false`) |
+| source | `a11y_snapshot` · `page_text` (needs `navigate`) · `network` · `console` — capability tool has |
+| excerpt | ≤ 500 chars actually read |
+| match | `true` = observed meets expect |
+
+Runs created by 0.9.0+ (`--check-ledger`): browser `pass` needs ≥1 `match: true`; `fail` ≥1 `match: false`; record from missing capability refused. Adherence cite kind `assertion` = record with `match: true` (`homologation-judge.md`). Cross-check of runner defect = records too (`failure-triage.md`).

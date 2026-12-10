@@ -277,6 +277,32 @@
         }
       }
     },
+    "mr": {
+      "description": "Delivery under homologation pinned at Q1 (read_merge_request): MR reference + head commit; null = no MR found. Required once Q1 passed in runs created by 0.9.0+. Resume compares it with the MR head read again (qa_gate.py --check-resume).",
+      "anyOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ref", "head_sha"],
+          "properties": {
+            "ref": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*![0-9]{1,9}$", "description": "<project path>!<iid>" },
+            "head_sha": { "type": "string", "pattern": "^[0-9a-f]{7,64}$" }
+          }
+        },
+        { "type": "null" }
+      ]
+    },
+    "superseded": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["at", "head_sha"],
+      "description": "Written by qa_gate.py --check-resume when the delivery changed after Q1: the run never continues or publishes; its registered resources stay for its own cleanup.",
+      "properties": {
+        "at": { "$ref": "#/$defs/timestamp" },
+        "head_sha": { "anyOf": [{ "type": "string", "pattern": "^[0-9a-f]{7,64}$" }, { "type": "null" }], "description": "MR head read on resume (null = no MR found)." },
+        "by_run": { "type": "string", "minLength": 1, "description": "run_id of the run that replaced it (optional)." }
+      }
+    },
     "publication": {
       "type": "object",
       "additionalProperties": false,
@@ -498,11 +524,26 @@
             "properties": {
               "source": {
                 "type": "string",
-                "pattern": "^automation/[A-Za-z0-9][A-Za-z0-9._-]*\\.xml$"
+                "pattern": "^automation/[A-Za-z0-9][A-Za-z0-9._-]*(?:\\.xml|/)$",
+                "description": "One report file, or the round folder automation/<round>/ (required in runs created by 0.9.0+, with its qa_runner.py Q8 manifest)."
               },
               "sha256": {
                 "$ref": "#/$defs/sha256",
-                "description": "sha256 of the report with all whitespace removed: a re-recorded report (same content, other path or spacing) is refused."
+                "description": "Content fingerprint of the report (round folder: of its files' fingerprints), whitespace and comments ignored: a re-recorded report (same content, other path or spacing) is refused."
+              },
+              "files": {
+                "type": "array",
+                "minItems": 1,
+                "description": "Round folder only: fingerprint per report file (a copy of any earlier report is refused).",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["path", "sha256"],
+                  "properties": {
+                    "path": { "type": "string", "pattern": "^automation/[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*\\.xml$" },
+                    "sha256": { "$ref": "#/$defs/sha256" }
+                  }
+                }
               },
               "specs_sha256": {
                 "$ref": "#/$defs/sha256"

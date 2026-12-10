@@ -164,6 +164,11 @@
         }
       }
     },
+    "e2e_commit": {
+      "type": "string",
+      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$",
+      "description": "E2E worktree commit every runner round ran on (round manifests; worktree created from <remote>/<base>). Required once a runner run is recorded in runs created by 0.9.0+."
+    },
     "residual_state": {
       "type": "array",
       "description": "Data or resources left behind by the run; empty array = nothing left. Must always be declared.",
@@ -193,7 +198,7 @@
           "cites": {
             "type": "array",
             "items": { "$ref": "#/$defs/cite" },
-            "description": "Proof the decision rests on; adherent true needs >= 1 in runs created by 0.8.0+ (scripts/qa_cites.py): junit_case = results/<f>.xml of this scenario with a test case tagged @S-n and @AC-n; spec_line = <spec>:<line> of a spec this scenario ran, line asserting; evidence = a capture of this scenario."
+            "description": "Proof the decision rests on; adherent true needs >= 1 in runs created by 0.8.0+ (scripts/qa_cites.py): junit_case = a JUnit file or round folder of this scenario with a test case tagged @S-n and @AC-n (runs created by 0.9.0+: @<iid>:S-n and @<iid>:AC-n); spec_line = <spec>:<line> of a spec this scenario ran, line asserting; evidence = a capture of this scenario; assertion = an assertion record of this scenario with match true."
           }
         }
       }
@@ -234,7 +239,7 @@
       "additionalProperties": false,
       "required": ["kind", "ref"],
       "properties": {
-        "kind": { "enum": ["junit_case", "spec_line", "evidence"] },
+        "kind": { "enum": ["junit_case", "spec_line", "evidence", "assertion"] },
         "ref": { "type": "string", "minLength": 1 }
       }
     },
@@ -279,8 +284,34 @@
         },
         "source": {
           "type": "string",
-          "pattern": "^results/[A-Za-z0-9][A-Za-z0-9._-]*\\.xml$",
-          "description": "JUnit file of this run; required on runner lane (its outcome for the scenario must match), absent on browser lane."
+          "pattern": "^results/[A-Za-z0-9][A-Za-z0-9._-]*(?:\\.xml|/)$",
+          "description": "JUnit round of this run: one file results/<name>.xml, or the round folder results/<round>/ (every .xml in it; required in runs created by 0.9.0+). Required on runner lane (its outcome for the scenario must match), absent on browser lane."
+        },
+        "target_url": {
+          "type": "string",
+          "minLength": 1,
+          "description": "URL the runner targeted (round manifest base_url, = environment.url); runner runs of runs created by 0.9.0+."
+        },
+        "spec_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Identity of the spec files the scenario ran in this round (round manifest); spec_fix = differs from the previous run, none = equal. Runner runs of runs created by 0.9.0+."
+        },
+        "fix_diff": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path", "sha256", "added", "removed"],
+          "description": "spec_fix runs of runs created by 0.9.0+: unified diff of the scenario's spec files since its previous run (junit_to_ledger.py; shown in the report).",
+          "properties": {
+            "path": { "type": "string", "pattern": "^raw/spec-fix/S-[0-9]{1,6}-[0-9]{1,6}\\.diff$" },
+            "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+            "added": { "type": "integer", "minimum": 0 },
+            "removed": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "cross_check": {
+          "enum": ["confirmed", "not_reproduced", "inconclusive", "no_tool"],
+          "description": "Run that confirms a PRODUCT defect (2nd healthy reproduction): the scenario steps repeated in the browser lane. not_reproduced -> TEST (fix_spec); inconclusive -> stall; confirmed needs an assertion record with match false; no_tool = no browser tool (finding shown without cross-check). Required on runner scenarios covering a critical/high AC in runs created by 0.9.0+."
         },
         "failure": {
           "type": "string",
@@ -300,11 +331,11 @@
       "additionalProperties": false,
       "required": ["kind", "path", "sha256"],
       "properties": {
-        "kind": { "enum": ["junit", "screenshot", "console", "network", "runner_video"] },
+        "kind": { "enum": ["junit", "screenshot", "console", "network", "runner_video", "assertion"] },
         "path": {
           "type": "string",
           "minLength": 1,
-          "description": "Relative to the run dir: junit under results/<name>.xml; other kinds evidence/S-<n>-<seq>-<slug>.<ext> (qa_evidence.py)."
+          "description": "Relative to the run dir: junit under results/<name>.xml or results/<round>/<name>.xml; other kinds evidence/S-<n>-<seq>-<slug>.<ext> (qa_evidence.py; assertion = .json record, scripts/qa_assertions.py)."
         },
         "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
         "pii_scrubbed": { "type": "boolean" }

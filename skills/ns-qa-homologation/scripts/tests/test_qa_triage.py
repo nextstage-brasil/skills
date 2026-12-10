@@ -16,8 +16,9 @@ from pathlib import Path
 
 from qa_fixtures import SKILL, base_ledger, base_run, clone, run_attempt, run_gate, run_triage, write_ledger
 from qa_profile_rules import KNOWN_BROWSER_TOOLS  # noqa: E402  (qa_fixtures puts scripts/ on sys.path)
-from qa_common import CAPTURE_EXTENSIONS, JUNIT_KIND  # noqa: E402
+from qa_common import CAPTURE_EXTENSIONS, EVIDENCE_EXTENSIONS, JUNIT_KIND  # noqa: E402
 from qa_triage_rules import (  # noqa: E402
+    CROSS_CHECKS,
     DATA_MAX_RESEEDS,
     DATA_SIGNALS,
     ENV_MAX_RESETS,
@@ -73,7 +74,8 @@ class DocCodeSyncTests(unittest.TestCase):
         self.assertEqual(set(attempt["signals"]["items"]["enum"]), ENV_SIGNALS | DATA_SIGNALS | TEST_SIGNALS)
         self.assertEqual(sum(map(len, (ENV_SIGNALS, DATA_SIGNALS, TEST_SIGNALS))), len(attempt["signals"]["items"]["enum"]))
         self.assertEqual(tuple(attempt["change"]["enum"]), RUN_CHANGES)
-        self.assertEqual(set(defs["evidence"]["properties"]["kind"]["enum"]), {JUNIT_KIND, *CAPTURE_EXTENSIONS})
+        self.assertEqual(set(defs["evidence"]["properties"]["kind"]["enum"]), {JUNIT_KIND, *EVIDENCE_EXTENSIONS})
+        self.assertEqual(tuple(attempt["cross_check"]["enum"]), CROSS_CHECKS)
         capture = _schema("qa-profile.schema.json")["properties"]["evidence"]["properties"]["capture"]["items"]["enum"]
         self.assertEqual(set(capture), set(CAPTURE_EXTENSIONS))
 

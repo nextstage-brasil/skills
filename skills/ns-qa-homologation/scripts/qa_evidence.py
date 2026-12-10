@@ -3,7 +3,9 @@
 
 Commands:
   add     copy one capture into RUN_DIR/evidence/ as S-<n>-<seq>-<slug>.<ext>,
-          hash it, record pii_scrubbed (screenshots), optionally append it to the ledger
+          hash it, record pii_scrubbed (screenshots), optionally append it to the ledger.
+          --kind assertion: the file is an assertion record (qa_assertions.py), validated and stored with
+          secrets/e-mails redacted; always allowed (not an evidence.capture kind)
   verify  evidence/ holds only normalized regular files, each cited by the ledger
           with a matching sha256
   index   verify, then write evidence/index.md (file, scenario, ACs, kind, sha256, PII, publishable)
@@ -45,8 +47,11 @@ if sys.version_info < MIN_PYTHON:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from qa_assertions import record_problems, stored_bytes  # noqa: E402
 from qa_common import (  # noqa: E402
+    ASSERTION_KIND,
     CAPTURE_EXTENSIONS,
+    EVIDENCE_EXTENSIONS,
     CAPTURE_PATH,
     ID_DIGITS,
     InvalidInput,
@@ -194,8 +199,8 @@ def _read_source(value: str, kind: str) -> tuple[bytes, str]:
     if not source.is_file():
         raise InvalidInput(f"--file {value}: not a regular file")
     extension = source.suffix.lower().lstrip(".")
-    if extension not in CAPTURE_EXTENSIONS[kind]:
-        raise Rejected(f"--file {value}: .{extension} not allowed for {kind} ({', '.join(CAPTURE_EXTENSIONS[kind])})")
+    if extension not in EVIDENCE_EXTENSIONS[kind]:
+        raise Rejected(f"--file {value}: .{extension} not allowed for {kind} ({', '.join(EVIDENCE_EXTENSIONS[kind])})")
     try:
         if source.stat().st_size > _MAX_CAPTURE_BYTES:
             raise Rejected(f"--file {value}: larger than {_MAX_CAPTURE_BYTES} bytes")
@@ -204,6 +209,15 @@ def _read_source(value: str, kind: str) -> tuple[bytes, str]:
         raise InvalidInput(f"--file {value}: {exc.strerror or exc}") from exc
     _check_content(extension, data, f"--file {value}")
     return data, extension
+
+
+def _assertion_bytes(data: bytes, label: str) -> bytes:
+    """Validated assertion record, stored normalized (secrets and e-mails redacted)."""
+    record = json.loads(data.decode("utf-8"))  # _check_content already proved UTF-8 JSON
+    problems = record_problems(record)
+    if problems:
+        raise Rejected(*(f"--file {label}: {problem}" for problem in problems))
+    return stored_bytes(record)
 
 
 def _pii_state(kind: str, policy: _EvidencePolicy, masked: list[str]) -> tuple[bool | None, list[str]]:
@@ -232,7 +246,7 @@ def _command_add(args: argparse.Namespace) -> dict:
     if not _SCENARIO_ID.match(args.scenario):
         raise InvalidInput(f"--scenario {args.scenario!r} is not S-<n>")
     policy = _EvidencePolicy.from_profile(args.profile)
-    if args.kind not in policy.capture:
+    if args.kind != ASSERTION_KIND and args.kind not in policy.capture:
         raise Rejected(f"--kind {args.kind}: evidence.capture excludes it")
     pii_scrubbed, unmasked = _pii_state(args.kind, policy, args.pii_masked)
     slug = _slugify(args.label)
@@ -240,6 +254,8 @@ def _command_add(args: argparse.Namespace) -> dict:
     ledger = _Ledger(args.ledger, run_dir) if args.ledger else None
     scenario = ledger.scenario(args.scenario) if ledger else None
     data, extension = _read_source(args.file, args.kind)
+    if args.kind == ASSERTION_KIND:
+        data = _assertion_bytes(data, args.file)
     relative = _store(run_dir, args.scenario, slug, extension, args.kind, data)
     entry = {"kind": args.kind, "path": relative, "sha256": _sha256(data)}
     if pii_scrubbed is not None:
@@ -363,7 +379,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     add.add_argument("--run-dir", required=True)
     add.add_argument("--profile", required=True, metavar="PROFILE_MD")
     add.add_argument("--scenario", required=True, metavar="S-N")
-    add.add_argument("--kind", required=True, choices=sorted(CAPTURE_EXTENSIONS))
+    add.add_argument("--kind", required=True, choices=sorted(EVIDENCE_EXTENSIONS))
     add.add_argument("--file", required=True, metavar="SOURCE")
     add.add_argument("--label", required=True, help="short description; becomes the name slug")
     add.add_argument("--pii-masked", action="append", default=[], metavar="SELECTOR",

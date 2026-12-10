@@ -266,8 +266,46 @@ class LintTests(unittest.TestCase):
         self.assertEqual(self.findings(self.spec("u.cy.ts", text)),
                          [("u.cy.ts:2", "fixed-wait"), ("u.cy.ts:4", "fixed-wait")])
 
+    def test_no_assertion_on_tagged_tests_only(self):
+        spec = self.spec("n.cy.ts", "\n".join([
+            "it('saves @42:S-1 @42:AC-1', () => {",     # 1 no-assertion
+            "  cy.visit('/x')",
+            "})",
+            "it('helper only', () => { cy.visit('/y') })",  # untagged: not flagged
+            "it('checks @S-2', () => {",
+            "  cy.contains('ok').should('be.visible')",
+            "})",
+            "test('pw @AC-3', async ({ page }) => { await expect(page.getByText('a')).toBeVisible() })",
+        ]))
+        self.assertEqual(self.findings(spec), [("n.cy.ts:1", "no-assertion")])
+
+    def test_assertion_helpers_from_config(self):
+        spec = self.spec("h.cy.ts", "it('saves @42:S-1', () => {\n  checkSaved()\n})\n")
+        self.assertEqual(self.findings(spec), [("h.cy.ts:1", "no-assertion")])
+        (self.root / ".e2e-antipatterns.json").write_text('{"version": 1, "assertion_helpers": ["checkSaved"]}',
+                                                          encoding="utf-8")
+        self.assertEqual(self.findings(spec), [])
+
+    def test_result_rules_everywhere_and_locked(self):
+        spec = self.spec("r.cy.ts", "\n".join([
+            "describe('x', { retries: 2 }, () => {",           # 1 in-spec-retries
+            "  it('a @S-1', () => { cy.get('@a').should('exist') })",
+            "})",
+            "test.describe.configure({ retries: 2 })",          # 4 in-spec-retries
+            "test.fail('b @S-2', async () => { expect(1).toBe(2) })",  # 5 expected-failure
+        ]))
+        self.assertEqual(self.findings(spec), [("r.cy.ts:1", "in-spec-retries"), ("r.cy.ts:4", "in-spec-retries"),
+                                               ("r.cy.ts:5", "expected-failure")])
+        support = self.spec("cypress/support/commands.ts", "Cypress.config('retries', 2)\n")
+        self.assertEqual(self.findings(support), [("cypress/support/commands.ts:1", "in-spec-retries")])
+        (self.root / ".e2e-antipatterns.json").write_text('{"version": 1, "disable": ["expected-failure"]}',
+                                                          encoding="utf-8")
+        code, payload = self.lint(spec)
+        self.assertEqual(code, 3, payload)
+        self.assertIn("expected-failure", " ".join(payload["errors"]))
+
     def test_rule_table_and_defaults(self):
-        self.assertEqual(len(RULES), 7)
+        self.assertEqual(len(RULES), 10)
         self.assertTrue(DEFAULT_FORBIDDEN_SELECTORS)
 
 

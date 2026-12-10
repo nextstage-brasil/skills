@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Generic E2E spec antipattern linter (Cypress + Playwright) for ns-qa-homologation Q8. Stdlib only.
+"""Generic E2E spec antipattern linter (Cypress + Playwright) for ns-qa-homologation Q6 + Q8. Stdlib only.
 
-Review gate input: every finding blocks approval. Comments are ignored; string contents are
-ignored except where a rule reads them (selector literals, the uncaught:exception event name).
-Spec-only rules (raw-selector, spec-intercept, cypress-env, focused-or-skipped) apply to spec files
-(*.cy.*, *.spec.*, *.test.*); support files, page objects and fixtures get the remaining rules.
+Q8 review gate input: every finding blocks approval. Q6 (qa_runner.py command): new/adjusted specs must be clean;
+reused specs only warn, except the result rules (in-spec-retries, expected-failure), which block any spec because
+they change what the report says. Comments are ignored; string contents are ignored except where a rule reads them
+(selector literals, test titles, event/config names). Spec-only rules (raw-selector, spec-intercept, cypress-env,
+focused-or-skipped, no-assertion) apply to spec files (*.cy.*, *.spec.*, *.test.*); support files, page objects
+and fixtures get the remaining rules. no-assertion: a test whose title carries a scenario/criterion tag
+(@S-n, @AC-n, @<iid>:S-n, @<iid>:AC-n) must call an assertion (expect(, .should(, .and(, assert, .toHave…,
+.toBe…) or a repo helper listed in config assertion_helpers.
 Approximation: JavaScript regex literals are not tokenized (a '//' inside one starts a comment).
 
 Usage:
   lint_e2e_antipatterns.py --root DIR [--config JSON] [--forbid-spec-intercepts] SPEC [SPEC...]
   SPEC = path relative to DIR. Config default: DIR/.e2e-antipatterns.json when present
-  (the E2E repo's own override; keys: version, disable, forbidden_selectors, forbid_spec_intercepts).
+  (the E2E repo's own override; keys: version, disable, forbidden_selectors, forbid_spec_intercepts,
+  assertion_helpers). in-spec-retries and expected-failure cannot be disabled.
 
 Exit codes (1 never returned by design):
   0  no finding
@@ -53,9 +58,19 @@ RULES = {
     "spec-intercept": "network intercept/route declared in a spec: move it to support code (profile/config forbids)",
     "focused-or-skipped": "focused or skipped test (.only / .skip / .fixme / x- / f- prefix)",
     "uncaught-exception": "uncaught:exception handler suppresses application errors",
+    "no-assertion": "tagged test asserts nothing: add expect(/.should( (or a listed assertion helper)",
+    "in-spec-retries": "retries set inside the test code override runner retries 0: a flaky test would look stable",
+    "expected-failure": "test.fail() reports a failing assertion as a pass",
 }
 OPTIONAL_RULES = ("spec-intercept",)  # on only when the profile or the repo config forbids spec intercepts
-SPEC_ONLY_RULES = ("raw-selector", "spec-intercept", "cypress-env", "focused-or-skipped")
+SPEC_ONLY_RULES = ("raw-selector", "spec-intercept", "cypress-env", "focused-or-skipped", "no-assertion")
+RESULT_RULES = ("in-spec-retries", "expected-failure")  # invalidate the run result: never disabled, block reused specs
+MAX_ASSERTION_HELPERS = 50
+_IDENTIFIER = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$]{0,79}$")
+_TEST_CALL = re.compile(r"\b(?:it|test|specify)(?:\s*\.\s*(?:only|skip|fixme|concurrent|serial))?\s*\(")
+_TITLE_TAG = re.compile(r"(?<![A-Za-z0-9_@:-])@(?:[0-9]{1,9}:)?(?:S|AC)-[0-9]{1,6}(?![A-Za-z0-9_:-])")
+_ASSERTION_CALL = (r"\bexpect\s*(?:\.\s*(?:soft|poll)\s*)?\(|\.\s*(?:should|and)\s*\(|\bassert\w*\s*[.(]"
+                   r"|\.\s*toHave\w*\s*\(|\.\s*toBe\w*\s*\(")
 _SPEC_FILE = re.compile(r"\.(?:cy|spec|test)\.[A-Za-z0-9]+$")
 # Selector literal shapes. _OUTSIDE scans a selector skipping [...] groups (attribute values are never judged).
 _OUTSIDE = r"(?:[^\[]|\[[^\]]*\])*?"
@@ -89,11 +104,15 @@ _CODE_RULES = {
     "focused-or-skipped": re.compile(
         r"\b(?:describe|context|it|specify|test)(?:\s*\.\s*(?:describe|serial|parallel))?\s*\.\s*(?:only|skip|fixme)\s*\("
         r"|(?<![.\w$])(?:xit|xdescribe|xcontext|xspecify|fit|fdescribe)\s*\("),
+    # retries: option of it/describe/context/test, describe.configure({ retries }), this.retries(n)
+    "in-spec-retries": re.compile(r"(?<![\w$.])retries\s*:|\bthis\s*\.\s*retries\s*\("),
+    "expected-failure": re.compile(r"\btest\s*(?:\.\s*describe\s*)?\.\s*fail\s*(?:\.\s*only\s*)?\("),
 }
 # Rules read on the comment-free view with strings intact (event names, quoted object keys).
 _FULL_RULES = {
     "force-action": re.compile(_ACTION_ARGS + r"(?P<hit>(['\"`])force\2\s*:\s*true\b)"),
     "uncaught-exception": re.compile(r"\bon\s*\(\s*(['\"`])uncaught:exception\1"),
+    "in-spec-retries": re.compile(r"(['\"`])retries\1\s*:|\bCypress\s*\.\s*config\s*\(\s*(['\"`])retries\2"),
 }
 _SAFE_RELATIVE = re.compile(r"^[A-Za-z0-9._@+][A-Za-z0-9._/@+-]*$")
 
@@ -108,6 +127,11 @@ class LintConfig:
     forbidden_selectors: tuple = DEFAULT_FORBIDDEN_SELECTORS
     forbid_spec_intercepts: bool = False
     source: str | None = None
+    assertion_helpers: tuple = ()
+
+    def assertion_pattern(self) -> re.Pattern:
+        helpers = "".join(rf"|\b{re.escape(name)}\s*\(" for name in self.assertion_helpers)
+        return re.compile(_ASSERTION_CALL + helpers)
 
     def enabled(self, flag_intercepts: bool) -> tuple[str, ...]:
         forbid = flag_intercepts or self.forbid_spec_intercepts
@@ -131,7 +155,8 @@ def _selector_rules(value: object) -> tuple:
 def parse_config(raw: object, source: str) -> LintConfig:
     if not isinstance(raw, dict):
         raise LintInputError("config must be a JSON object")
-    unknown = sorted(set(raw) - {"version", "disable", "forbidden_selectors", "forbid_spec_intercepts"})
+    unknown = sorted(set(raw) - {"version", "disable", "forbidden_selectors", "forbid_spec_intercepts",
+                                 "assertion_helpers"})
     if unknown:
         raise LintInputError(f"config unknown key(s): {', '.join(unknown)}")
     if raw.get("version") != CONFIG_VERSION:
@@ -139,11 +164,23 @@ def parse_config(raw: object, source: str) -> LintConfig:
     disable = raw.get("disable", [])
     if not isinstance(disable, list) or any(rule not in RULES for rule in disable):
         raise LintInputError(f"config disable: list of rule ids ({', '.join(RULES)})")
+    locked = sorted(set(disable) & set(RESULT_RULES))
+    if locked:
+        raise LintInputError(f"config disable: {', '.join(locked)} cannot be disabled (they change the run result)")
     forbid = raw.get("forbid_spec_intercepts", False)
     if not isinstance(forbid, bool):
         raise LintInputError("config forbid_spec_intercepts must be true or false")
     selectors = _selector_rules(raw["forbidden_selectors"]) if "forbidden_selectors" in raw else DEFAULT_FORBIDDEN_SELECTORS
-    return LintConfig(frozenset(disable), selectors, forbid, source)
+    return LintConfig(frozenset(disable), selectors, forbid, source, _assertion_helpers(raw.get("assertion_helpers", [])))
+
+
+def _assertion_helpers(value: object) -> tuple:
+    """Project assertion helpers (function names) that count as an assertion for no-assertion."""
+    if not isinstance(value, list) or len(value) > MAX_ASSERTION_HELPERS:
+        raise LintInputError(f"config assertion_helpers: list of at most {MAX_ASSERTION_HELPERS} function names")
+    if any(not isinstance(item, str) or not _IDENTIFIER.match(item) for item in value):
+        raise LintInputError("config assertion_helpers: each a function name ([A-Za-z_$][A-Za-z0-9_$]*)")
+    return tuple(value)
 
 
 def load_config(root: Path, explicit: str | None) -> LintConfig:
@@ -212,7 +249,20 @@ class _FileLint:
                         self._add(rule, start, hit)
         if self._applies("raw-selector"):
             self._selectors(full, code)
+        if self._applies("no-assertion"):
+            self._assertions(full, code)
         return sorted(self.findings, key=lambda item: (item["line"], item["rule"]))
+
+    def _assertions(self, full: str, code: str) -> None:
+        """Tagged test calls (title literal with @S-n / @AC-n) whose call text holds no assertion call."""
+        pattern = self.config.assertion_pattern()
+        for match in _TEST_CALL.finditer(code):
+            title = _title_literal(full, match.end())
+            if title is None or not _TITLE_TAG.search(title):
+                continue
+            close = _closing_paren(code, match.end() - 1)
+            if not pattern.search(code[match.end():close]):
+                self._add("no-assertion", match.start(), f"{match.group(0)}{title[:80]}")
 
     def _selectors(self, full: str, code: str) -> None:
         for match in _XPATH_CALL.finditer(code):
@@ -228,6 +278,30 @@ class _FileLint:
         line = self.text.count("\n", 0, offset) + 1
         self.findings.append({"file": self.path, "line": line, "location": f"{self.path}:{line}", "rule": rule,
                               "match": " ".join(matched.split())[:120], "message": RULES[rule]})
+
+
+def _title_literal(full: str, start: int) -> str | None:
+    """First argument of a test call when it is a string literal (text between its quotes)."""
+    index = start
+    while index < len(full) and full[index] in " \t\r\n":
+        index += 1
+    if index >= len(full) or full[index] not in "'\"`":
+        return None
+    end = full.find(full[index], index + 1)
+    return full[index + 1:end if end >= 0 else len(full)]
+
+
+def _closing_paren(code: str, open_index: int) -> int:
+    """Index of the ')' closing the '(' at open_index (code view: strings and comments blanked)."""
+    depth = 0
+    for index in range(open_index, len(code)):
+        if code[index] == "(":
+            depth += 1
+        elif code[index] == ")":
+            depth -= 1
+            if depth == 0:
+                return index
+    return len(code)
 
 
 def read_spec(root: Path, relative: str) -> str:

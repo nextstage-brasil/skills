@@ -200,6 +200,75 @@ def base_ledger(run_dir: Path) -> dict:
     }
 
 
+V09_ROUND = "results/run-1/"
+V09_JUNIT = "results/run-1/junit-a.xml"
+V09_SPEC = "cypress/e2e/save.cy.ts"
+V09_E2E_COMMIT = "c" * 40
+V09_RECORD = "evidence/S-2-02-error.json"
+
+
+def round_manifest(source: str, specs: list[dict], base_url: str = "http://localhost:8080",
+                   commit: str = V09_E2E_COMMIT, phase: str = "Q6") -> dict:
+    """Schema-valid qa_runner.py manifest of one round (specs: {path, sha256[, reused, assertions]})."""
+    from qa_rounds import specs_sha256
+
+    entries = [{"path": item["path"], "sha256": item["sha256"], "reused": item.get("reused", False),
+                "assertions": item.get("assertions", "ok")} for item in specs]
+    return {"round_version": 1, "phase": phase, "results": source, "runner": "cypress", "base_url": base_url,
+            "e2e_commit": commit, "specs": entries, "specs_sha256": specs_sha256(entries),
+            "lint": {"rules": ["no-assertion"], "warnings": [], "config_sha256": None},
+            "argv": ["npx", "cypress", "run"], "env": {}, "at": "2026-11-24T12:00:00Z"}
+
+
+def write_manifest(run_dir: Path, manifest: dict) -> None:
+    from qa_rounds import manifest_relative
+
+    target = run_dir / manifest_relative(manifest["results"])
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(manifest), encoding="utf-8")
+
+
+def assertion_record(match: bool, observed: str = "no error message under the field",
+                     source: str = "a11y_snapshot") -> dict:
+    return {"step": "submit the empty form", "expect": "an error message under the field", "observed": observed,
+            "source": source, "excerpt": "form: textbox 'Name' (invalid)", "match": match}
+
+
+def v09_ledger(run_dir: Path) -> dict:
+    """base_ledger as a 0.9.0 run records it (run.json written here): S-1 runner pass from round folder
+    results/run-1/ (manifest, issue-scoped tags, target URL, spec hash, E2E commit); S-2 browser fail backed by
+    an assertion record with match false; adherence citing the round and the screenshot."""
+    from qa_rounds import specs_sha256
+
+    write_json(run_dir / "run.json", {"skill_version": "0.9.0"})
+    ledger = base_ledger(run_dir)
+    junit = b'<testsuite name="records"><testcase name="save stores the record @42:S-1 @42:AC-1"/></testsuite>'
+    (run_dir / V09_JUNIT).parent.mkdir(parents=True, exist_ok=True)
+    (run_dir / V09_JUNIT).write_bytes(junit)
+    (run_dir / "results" / "run-1.xml").unlink()
+    specs = [{"path": V09_SPEC, "sha256": "d" * 64}]
+    manifest = round_manifest(V09_ROUND, specs)
+    write_manifest(run_dir, manifest)
+    record = (json.dumps(assertion_record(False), indent=2) + "\n").encode("utf-8")
+    (run_dir / V09_RECORD).write_bytes(record)
+    first, second = ledger["scenarios"]
+    attempt = run_attempt("pass", source=V09_ROUND)
+    attempt.update(target_url="http://localhost:8080", spec_sha256=specs_sha256(manifest["specs"]))
+    first["history"] = [attempt]
+    first["evidence"][0] = {"kind": "junit", "path": V09_JUNIT, "sha256": sha256_bytes(junit)}
+    second["evidence"].append({"kind": "assertion", "path": V09_RECORD, "sha256": sha256_bytes(record)})
+    for item in second["history"]:
+        item["failure"] = "no error message under the field"
+    ledger["e2e_commit"] = V09_E2E_COMMIT
+    ledger["adherence"] = [
+        {"scenario": "S-1", "ac": "AC-1", "adherent": True, "reason": "asserts the stored record",
+         "cites": [{"kind": "junit_case", "ref": V09_ROUND}]},
+        {"scenario": "S-2", "ac": "AC-2", "adherent": True, "reason": "screenshot shows the missing error",
+         "cites": [{"kind": "evidence", "ref": "evidence/S-2-01-error.png"}]},
+    ]
+    return ledger
+
+
 def write_ledger(run_dir: Path, ledger: dict) -> Path:
     path = run_dir / "qa-ledger.json"
     path.write_text(json.dumps(ledger), encoding="utf-8")

@@ -9,10 +9,11 @@ detail in GitLab-safe <details> blocks (qa_markdown).
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from qa_i18n import GuardWords, Labels
 from qa_markdown import details_balance_problems, read_slots
+from qa_report_facts import ReportFacts
 from qa_report_sections import ReportView, render_sections
 from qa_verdict_rules import VERDICTS
 
@@ -60,6 +61,7 @@ class ReportInputs:
     env: dict | None = None
     ancestry: dict | None = None
     kept: KeptResources | None = None
+    facts: ReportFacts = field(default_factory=ReportFacts)
 
     @property
     def executed(self) -> bool:

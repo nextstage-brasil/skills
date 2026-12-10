@@ -45,6 +45,23 @@ New rules bind only runs whose `run.json` `skill_version` ≥ 0.8.0, unless mark
 | Schemas | 0.8.0 | `qa-schema-lite` `pattern`: `$` = end of string (ECMA-262), trailing newline no longer matches. New `templates/qa-issue-lines.schema.json`; additive fields in acceptance, ledger, verdict, judgment, run schemas |
 | Environment | 0.8.0 | No automatic commit re-check after Q5; human reports build change → re-run Q5 check on demand (`environment.md`) |
 
+### Wave 2b — E2E execution guards (runner, JUnit, specs, Q8)
+
+New rules bind only runs whose `run.json` `skill_version` ≥ 0.9.0, unless marked "all runs".
+
+| Surface | Version | Change |
+| ------- | ------- | ------ |
+| `ns-qa-homologation` rounds | 0.8.0 → 0.9.0 | New `scripts/qa_runner.py command`: lints specs, snapshots them, checks E2E worktree (from `<remote>/<base>`, same HEAD every round), writes `runner/<dir>-run-<n>.json` (`templates/qa-round.schema.json`), prints argv (retries 0, base URL = run env, JUnit into round folder). Never executes. `references/runner-rounds.md` |
+| JUnit merge | 0.9.0 | All runs: `--junit` takes a round folder (`results/run-<n>/`, every `*.xml` merged whole) or one file. 0.9.0+: round folder + manifest required; target URL = `environment.url`; run records `target_url`, `spec_sha256`; `spec_fix` needs changed spec (diff → `raw/spec-fix/S-<n>-<k>.diff`, `fix_diff`), `none` needs unchanged; ledger `e2e_commit`; copied report (same content) refused |
+| Tags | 0.9.0 | `@<iid>:S-n` / `@<iid>:AC-n` = credit; bare tag = route hint; other issue's number ignored. Older runs keep bare tags. `ns-e2e-tests` 1.4 → 1.5 tag format |
+| Lint | 0.9.0 | All runs: rules `no-assertion` (tagged test without assertion; config `assertion_helpers`), `in-spec-retries`, `expected-failure` (last two never disabled). `ns-reviewer` 2.5 → 2.6 rule table |
+| Triage | 0.9.0 | All runs: `cross_check` on run confirming PRODUCT (`not_reproduced` → TEST fix_spec, `inconclusive` → stall). 0.9.0+: PRODUCT suspicion in window → TEST without `spec_error` stalls; confirmed defect on critical/high AC needs `cross_check` `confirmed` (+ assertion `match: false`) or `no_tool` |
+| Evidence | 0.9.0 | Evidence kind `assertion` (`qa_evidence.py add --kind assertion`, `scripts/qa_assertions.py`); cite kind `assertion`. 0.9.0+: browser pass/fail backed by matching record; record from missing capability refused. Report "Got" = unmet record |
+| Resume | 0.9.0 | `run.json` `mr {ref, head_sha}` pinned at Q1 (required once Q1 passed); `qa_gate.py --check-resume --mr-head` → resume / superseded (`run.json` `superseded`, never publishes) / done (Q10 passed) |
+| Q8 | 0.9.0 | Profile template `branch_pattern: qa/{iid}-{run_id}`; L3 profile without `{run_id}` refused at Q0. `record-mr --mr-description` required: this run's marker, never another's. Q1 drops MRs carrying `ns-qa:run=`. 0.9.0+: worktree changes = declared files (`git status`, read-only; deleted file refused); `record-run` takes Q8 round folder + manifest |
+| Report | 0.9.0 | §1 issue-line coverage or free-text note; §2 card cross-check line + spec fix diff; §7 commit match rows, E2E commit, runner rounds table; rerun tag scoped. L1 cleanup keeps `runner/` + `raw/spec-fix/` |
+| Evals | 0.9.0 | `evals.json` `expectations[]` + recovered evals (FLAKY, profile discovery, L0); `evals/adversarial.json`; gate mutations for wave 1–2b guards |
+
 ## Breaking change — harness installs no third-party skills (2026-11-30)
 
 Third-party skills (unpinned upstream content, run with agent permissions) leave install flow.

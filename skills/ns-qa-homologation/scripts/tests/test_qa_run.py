@@ -482,7 +482,7 @@ class CleanupPlanTests(ReasonAssertions):
         evidence = plan["steps"][-1]
         self.assertEqual((evidence["action"], evidence["argv"], evidence["command"]), ("delete_except", None, None))
         self.assertEqual(evidence["keep_files"], ["report.md", "qa-ledger.json", "verdict.json", "qa-judgment.json",
-                                                  "evidence/", "results/"])
+                                                  "evidence/", "results/", "runner/", "raw/spec-fix/"])
         container = plan["steps"][0]
         manifest = container["argv"][5]
         self.assertTrue(manifest.endswith("run.json"), container)

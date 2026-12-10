@@ -1,6 +1,6 @@
 # E2E spec review mode (`e2e-spec`)
 
-Caller: `ns-qa-homologation` Q8 (generated E2E specs before commit). Input: spec files (worktree paths), lint JSON (`findings[]` file:line + rule), covered `@S-n` / `@AC-n`, scenario text. Read-only. Same **Score gate** + output format as `../SKILL.md`; no GitLab comment. Caller enforces max 3 rounds.
+Caller: `ns-qa-homologation` Q8 (generated E2E specs before commit). Input: spec files (worktree paths), lint JSON (`findings[]` file:line + rule), covered `@<iid>:S-n` / `@<iid>:AC-n` (runs before 0.9.0: `@S-n` / `@AC-n`), scenario text. Read-only. Same **Score gate** + output format as `../SKILL.md`; no GitLab comment. Caller enforces max 3 rounds.
 
 ## Order
 
@@ -19,17 +19,20 @@ Caller: `ns-qa-homologation` Q8 (generated E2E specs before commit). Input: spec
 | `spec-intercept` | intercept/route in spec (when forbidden) |
 | `focused-or-skipped` | `.only` / `.skip` / `.fixme` / `x-` / `f-` |
 | `uncaught-exception` | `uncaught:exception` handler |
+| `no-assertion` | tagged test w/o assertion (`expect`, `.should`, `assert*`, lint config `assertion_helpers`) |
+| `in-spec-retries` | retries set in spec (`retries:`, `this.retries(`): runner forces 0 |
+| `expected-failure` | `test.fail(` / `.fail.only(`: inverted outcome |
 
 ## Criteria
 
 | Finding | Severity / cap |
 | ------- | -------------- |
-| Assertion weakened, removed, or asserts nothing observable for a tagged `@AC-n` | **Critical** |
+| Assertion weakened, removed, or asserts nothing observable for a tagged AC | **Critical** |
 | Test passes regardless of product behavior (no assertion after action, catch-all, conditional skip) | **Critical** |
 | Depends on data another spec/run created; no run-unique prefix; no cleanup of own data | **Critical** |
 | Secret / credential / personal data literal in spec | **Critical** |
 | Real third-party call not stubbed outside live tier | **Critical** |
-| Missing `@S-n` / `@AC-n` tag, or tag not matching what spec proves | Warning, cap 8 |
+| Missing scenario / AC tag, wrong issue number, or tag not matching what spec proves | Warning, cap 8 |
 | Selector below hierarchy (role/label/text → test id → other) when better exists | Warning, cap 8 |
 | DOM logic / repeated steps in spec instead of page object or command | Warning, cap 8 |
 | Duplicates existing command / page object / fixture | Warning, cap 8 |

@@ -8,9 +8,10 @@ Per executed scenario (`pass`/`fail`/`flaky`) × each AC in `covers`: do steps +
 
 | `kind` | `ref` | Check |
 | ------ | ----- | ----- |
-| `junit_case` | JUnit file of this scenario's evidence | file has a test case tagged `@S-n` + `@AC-n` (gate) |
+| `junit_case` | JUnit file or round of this scenario | test case tagged `@S-n` + `@AC-n` (0.9.0+: `@<iid>:S-n` + `@<iid>:AC-n`) (gate) |
 | `spec_line` | `<spec path>:<line>` | path = a `spec` this scenario ran (gate); file in run's E2E worktree (else `e2e_root`); line asserts (`expect(`, `.should(`, `assert…`, `.toHave…(`, `.toBe…(`) (`qa_judge.py`) |
-| `evidence` | capture of this scenario (non-JUnit) | listed in scenario `evidence` (gate) |
+| `evidence` | capture of this scenario (non-JUnit, non-assertion) | listed in scenario `evidence` (gate) |
+| `assertion` | assertion record of this scenario | listed in scenario `evidence`, `match: true` (gate) |
 
 Cite what proves the AC behavior, not only that the scenario ran. Non-adherent = scenario leaves that AC (coverage, depth, impact) + appears in `missing_for_10`. `--check-ledger` rejects: duplicate pair, unknown scenario, AC not in `covers`, decision on non-executed scenario.
 

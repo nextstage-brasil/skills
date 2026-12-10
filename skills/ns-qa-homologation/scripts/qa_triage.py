@@ -29,10 +29,12 @@ if sys.version_info < MIN_PYTHON:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from qa_artifacts import run_created_since  # noqa: E402
 from qa_common import ID_DIGITS, InvalidInput, Rejected  # noqa: E402
 from qa_ledger_rules import load_valid_ledger  # noqa: E402
 from qa_output import Output, add_verbose  # noqa: E402
 from qa_schema_lite import SchemaLiteError, load_schema  # noqa: E402
+from qa_rounds import ROUNDS_SINCE  # noqa: E402
 from qa_triage_rules import TriageError, replay  # noqa: E402
 
 EXIT_OK = 0
@@ -64,7 +66,8 @@ def _triage(ledger_path: Path, scenario_id: str) -> dict:
     if scenario is None:
         raise InvalidInput(f"scenario {scenario_id} not in ledger")
     try:
-        decision = replay(scenario["history"], ledger["environment"]["resets"])
+        strict = run_created_since(ledger_path.resolve().parent, ROUNDS_SINCE)
+        decision = replay(scenario["history"], ledger["environment"]["resets"], strict=strict)
     except TriageError as exc:
         raise Rejected(f"/scenarios/{scenario_id}/history: {exc}") from exc
     return {"ok": True, "errors": [], "scenario": scenario_id, **decision.as_dict()}
