@@ -330,6 +330,56 @@ class MergeTests(_JunitCase):
         code, payload = run_gate(["--check-ledger", str(self.ledger_path)])
         self.assertEqual(code, 0, payload)
 
+    def test_failure_line_and_spec_recorded(self):
+        junit = self.write_junit(
+            '<testsuite name="s" file="./cypress/e2e/list.cy.ts"><testcase name="@S-3 list">'
+            '<failure>Bearer abcdefghijk1234 rejected for qa@example.com\n  at stack line</failure>'
+            '</testcase><testcase name="@S-1 save" file="cypress/e2e/save.cy.ts"/></testsuite>')
+        self.assertEqual(self.merge(junit)[0], 0)
+        failed = self.scenario("S-3")["history"][0]
+        self.assertEqual(failed["failure"], "[redacted] rejected for [redacted]")
+        self.assertEqual(failed["spec"], "cypress/e2e/list.cy.ts")
+        passed = self.scenario("S-1")["history"][0]
+        self.assertNotIn("failure", passed)
+        self.assertEqual(passed["spec"], "cypress/e2e/save.cy.ts")
+
+    def test_failure_line_shape(self):
+        self.assertEqual(qa_junit_rules.failure_line("\n\n  first   line \nsecond"), "first line")
+        self.assertEqual(qa_junit_rules.failure_line(""), qa_junit_rules.NO_FAILURE_MESSAGE)
+        long = qa_junit_rules.failure_line("x" * 400)
+        self.assertEqual((len(long), long[-1]), (qa_junit_rules.FAILURE_MAX_CHARS, "…"))
+
+    def test_hand_edited_failure_refused(self):
+        junit = self.write_junit('<testsuite name="s"><testcase name="@S-3 b"><failure message="boom"/></testcase>'
+                                 '</testsuite>')
+        self.assertEqual(self.merge(junit)[0], 0)
+        ledger = self.stored()
+        ledger["scenarios"][2]["history"][0]["failure"] = "something nicer"
+        write_ledger(self.run_dir, ledger)
+        code, payload = run_gate(["--check-ledger", str(self.ledger_path)])
+        self.assertEqual(code, 2, payload)
+        self.assertReason(payload["errors"], "failure differs from results/run-1.xml")
+
+    def test_failure_required_on_failed_runs_of_new_runs(self):
+        from qa_ledger_rules import check_ledger
+        from qa_schema_lite import load_schema
+        from qa_fixtures import SKILL
+
+        schema = load_schema(SKILL / "templates" / "qa-ledger.schema.json")
+        ledger = self.stored()
+        ledger["scenarios"][1]["history"] = [run_attempt("fail")]
+        ledger["scenarios"][1].update(attempts=1)
+        self.assertNotIn("failed run without failure",
+                         " ".join(check_ledger(ledger, self.run_dir, schema).errors))
+        strict = " ".join(check_ledger(ledger, self.run_dir, schema, require_failure=True).errors)
+        self.assertIn("failed run without failure", strict)
+        ledger["scenarios"][1]["history"][0]["failure"] = "error banner shown"
+        self.assertNotIn("failed run without failure",
+                         " ".join(check_ledger(ledger, self.run_dir, schema, require_failure=True).errors))
+        ledger["scenarios"][1]["history"] = [{**run_attempt("pass"), "failure": "x"}]
+        self.assertIn("failure on a passed run", " ".join(check_ledger(ledger, self.run_dir, schema).errors))
+
+
 class RejectionTests(_JunitCase):
     def assertRejected(self, result: tuple[int, dict], code: int, reason: str):
         self.assertEqual(result[0], code, result[1])

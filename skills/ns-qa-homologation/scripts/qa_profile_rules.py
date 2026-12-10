@@ -9,7 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from qa_automation_rules import AUTOMATION_LEVEL, git_profile_problems, normalize_repo_path, repo_path_problem
-from qa_common import InvalidInput
+from qa_common import SKILL_VERSION, InvalidInput
+from qa_i18n import DEFAULT_LANGUAGE, languages, resolve_language
 from qa_schema_lite import SchemaLite
 from qa_yaml_lite import YamlLiteError, extract_yaml_block, parse
 
@@ -30,6 +31,61 @@ _STATUS_KEY_LINE = re.compile(
 )
 _JUDGE_WEIGHT_TOTAL = 10.0
 _WEIGHT_TOLERANCE = 1e-9
+_PUBLISHING_LEVELS = ("L2", "L3")
+PII_NONE = "none_on_screens"
+_NO_EFFECT = object()
+# Keys removed in 0.7.0: fixed values (the skill behaves the same whatever the profile says) and keys no script
+# reads. Old profiles keep validating: the key is dropped with a warning; a fixed key holding another value is an
+# error (no other value ever had a meaning).
+DEPRECATED_KEYS = {
+    ("tracker", "kind"): "gitlab-mcp",
+    ("environment", "isolation"): "slot",
+    ("auth", "profile_under_test"): _NO_EFFECT,
+    ("execution", "runner_retries_during_verification"): 0,
+    ("execution", "budget", "max_scenarios"): _NO_EFFECT,
+    ("execution", "budget", "on_checkpoint"): "ask",
+    ("execution", "budget", "on_stall"): "ask",
+    ("data", "location"): "disposable_env",
+    ("evidence", "pii_masking"): "dom",
+    ("evidence", "keep_on_upload_failure"): _NO_EFFECT,
+    ("cleanup", "scope"): "run_owned_only",
+    ("cleanup", "on_failure"): "keep",
+    ("verdict", "flaky_on_critical_cap"): "with_reservations",
+    ("verdict", "derived_critical_cap"): "with_reservations",
+    ("judge", "on_below_min"): "complete",
+    ("policy", "verdict_publish"): "final",
+    ("policy", "publish_comment"): "on_approval",
+    ("policy", "set_status_labels"): "auto",
+    ("policy", "open_e2e_mr"): "auto",
+    ("policy", "runner_none_critical_cap"): "with_reservations",
+    ("policy", "close_issues"): "never",
+    ("policy", "log_spent_time"): "never",
+}
+# Placeholder hints: which `<...>` lines a QA lead may delete. Paths without list indexes.
+_REQUIRED_HINT = "required"
+_OPTIONAL_HINT = "optional: delete the line"
+PLACEHOLDER_HINTS = {
+    "tracker.qa_issues.project": "required when qa_issues.mode is separate_project; else delete the line",
+    "tracker.qa_issues.signal.title_prefix": _OPTIONAL_HINT,
+    "tracker.qa_issues.signal.labels": _OPTIONAL_HINT,
+    "tracker.ignore_authors": _OPTIONAL_HINT,
+    "auth.credentials_file": _OPTIONAL_HINT,
+    "auth.session_check.keys": "optional: delete the session_check line",
+    "execution.e2e_root": "required when runner is cypress or playwright",
+    "execution.e2e_git.base_branch": "required at L3; below L3 delete the e2e_git block",
+    "evidence.pii_fields": f"required at L2+: CSS selectors to mask, or {PII_NONE}; L1: delete the line and every "
+                           "screenshot stays unpublishable",
+    "data.seed.ref": "required when seed.kind is api or script",
+}
+# Schema errors that read as a regex get a plain-language hint, keyed by the error's JSON pointer (no indexes).
+_PATTERN_HINTS = {
+    "/language": "use a BCP 47 tag such as pt-BR or en",
+    "/tracker/status_sync": "use the KEY from status_source (e.g. status_in_progress), not the label",
+    "/tracker/status_result": "use the KEY from status_source (e.g. status_homologated), not the label",
+    "/auth/credentials_env": "environment variable NAME in UPPER_SNAKE_CASE, never its value",
+    "/evidence/dir": "keep {run_id} in the path, e.g. docs/qa/{run_id}",
+    "/execution/e2e_git/commit_language": "use a BCP 47 tag such as pt-BR or en",
+}
 
 
 @dataclass
@@ -52,6 +108,7 @@ class ProfileReport:
             "autonomy_effective": self.effective_level,
             "autonomy_caps": self.level_caps,
             "profile_sha256": self.profile_sha256,
+            "skill_version": SKILL_VERSION,
         }
 
 
@@ -66,12 +123,72 @@ def _iter_scalars(node: object, path: str = ""):
         yield path, node
 
 
+def _without_indexes(path: str) -> str:
+    return ".".join(part for part in path.split(".") if not part.isdigit())
+
+
 def _placeholder_errors(data: dict) -> list[str]:
     return [
-        f"{path}: unfilled placeholder {value}"
+        f"{path}: unfilled placeholder {value} ({PLACEHOLDER_HINTS.get(_without_indexes(path), _REQUIRED_HINT)})"
         for path, value in _iter_scalars(data)
         if isinstance(value, str) and _PLACEHOLDER.match(value)
     ]
+
+
+def _with_hint(error: str) -> str:
+    """Schema pattern errors read as a regex: append the plain-language hint for that key."""
+    pointer, _, detail = error.partition(": ")
+    if not detail.startswith("does not match"):
+        return error
+    key = "/" + "/".join(part for part in pointer.strip("/").split("/") if not part.isdigit())
+    hint = next((text for prefix, text in _PATTERN_HINTS.items() if key == prefix or key.startswith(prefix + "/")),
+                None)
+    return f"{error} (hint: {hint})" if hint else error
+
+
+def _drop_deprecated(data: dict) -> tuple[list[str], list[str]]:
+    """Remove 0.7.0-deprecated keys in place: (errors, warnings)."""
+    errors, warnings = [], []
+    for path, fixed in DEPRECATED_KEYS.items():
+        parent = data
+        for part in path[:-1]:
+            parent = parent.get(part) if isinstance(parent, dict) else None
+        if not isinstance(parent, dict) or path[-1] not in parent:
+            continue
+        value = parent.pop(path[-1])
+        dotted = ".".join(path)
+        if fixed is _NO_EFFECT:
+            warnings.append(f"{dotted}: removed in 0.7.0 (no script reads it): delete the line")
+        elif value == fixed and type(value) is type(fixed):
+            warnings.append(f"{dotted}: removed in 0.7.0 (fixed behaviour, always {fixed}): delete the line")
+        else:
+            errors.append(f"{dotted}: removed in 0.7.0; only {fixed} was ever valid (behaviour fixed): delete the line")
+    return errors, warnings
+
+
+def _pii_problems(data: dict) -> tuple[list[str], list[str]]:
+    """L2+ publishes screenshots: evidence.pii_fields must say what to mask, or none_on_screens explicitly."""
+    evidence = data.get("evidence")
+    if not isinstance(evidence, dict):
+        return [], []
+    publishing = data.get("autonomy_level") in _PUBLISHING_LEVELS
+    if "pii_fields" not in evidence:
+        if publishing:
+            return [f"evidence.pii_fields: required at {data['autonomy_level']} (CSS selectors to mask, or "
+                    f"{PII_NONE} when screens never show personal data)"], []
+        return [], []
+    if evidence["pii_fields"] == []:
+        return [], ["evidence.pii_fields: [] = nothing masked: every screenshot is unpublishable "
+                    f"(set selectors, or {PII_NONE})"]
+    return [], []
+
+
+def _language_warnings(data: dict) -> list[str]:
+    tag = data.get("language")
+    if not isinstance(tag, str) or resolve_language(tag) is not None:
+        return []
+    return [f"language: no bundled report labels for {tag} ({', '.join(languages())}): report renders in "
+            f"{DEFAULT_LANGUAGE}"]
 
 
 def _judge_weight_errors(data: dict) -> list[str]:
@@ -170,25 +287,30 @@ def _effective_level(declared: str, inferred: list[str], provider: object) -> tu
     return effective, reasons
 
 
-def check_profile(profile_path: Path, repo: Path, schema: SchemaLite) -> ProfileReport:
-    """Raises OSError / YamlLiteError when the profile cannot be read or parsed."""
-    raw = profile_path.read_bytes()
+def _checked(raw: bytes, schema: SchemaLite) -> tuple[ProfileReport, dict | None]:
+    """Report + profile data without deprecated keys (None when the YAML block is not a mapping)."""
     report = ProfileReport(profile_sha256=hashlib.sha256(raw).hexdigest())
     parsed = parse(extract_yaml_block(raw.decode("utf-8")))
     if not isinstance(parsed.data, dict):
         report.errors.append("/: profile YAML block must be a mapping")
-        return report
+        return report, None
     data = parsed.data
     report.inferred = parsed.inferred
     report.warnings.extend(
         f"{path}: comment mentions 'inferred' but does not start with it; treated as inferred"
         for path in parsed.unclear_inferred
     )
-    report.errors.extend(schema.validate(data))
+    deprecated_errors, deprecated_warnings = _drop_deprecated(data)
+    report.errors.extend(deprecated_errors)
+    report.warnings.extend(deprecated_warnings)
+    report.errors.extend(_with_hint(error) for error in schema.validate(data))
     report.errors.extend(_placeholder_errors(data))
+    pii_errors, pii_warnings = _pii_problems(data)
+    report.errors.extend(pii_errors)
+    report.warnings.extend(pii_warnings)
+    report.warnings.extend(_language_warnings(data))
     report.errors.extend(_judge_weight_errors(data))
     report.errors.extend(_e2e_errors(data))
-    report.warnings.extend(_status_key_warnings(data, repo))
     report.warnings.extend(_evidence_dir_warnings(data))
     report.warnings.extend(_browser_tool_warnings(data))
     declared = data.get("autonomy_level")
@@ -197,16 +319,26 @@ def check_profile(profile_path: Path, repo: Path, schema: SchemaLite) -> Profile
         if not report.errors:
             provider = (data.get("environment") or {}).get("provider")
             report.effective_level, report.level_caps = _effective_level(declared, report.inferred, provider)
+    return report, data
+
+
+def check_profile(profile_path: Path, repo: Path, schema: SchemaLite) -> ProfileReport:
+    """Raises OSError / YamlLiteError when the profile cannot be read or parsed."""
+    report, data = _checked(profile_path.read_bytes(), schema)
+    if data is not None:
+        report.warnings.extend(_status_key_warnings(data, repo))
     return report
 
 
 def load_valid_profile(profile_path: Path, repo: Path, schema: SchemaLite) -> dict:
-    """Profile data for scripts that act on it; validated with the Q0 rules (any error -> InvalidInput)."""
+    """Profile data (deprecated keys dropped) for scripts that act on it; validated with the Q0 rules (any error ->
+    InvalidInput)."""
     try:
         report = check_profile(profile_path, repo, schema)
         if report.errors:
             raise InvalidInput(*(f"profile {error}" for error in report.errors))
-        return parse(extract_yaml_block(profile_path.read_text(encoding="utf-8"))).data
+        _report, data = _checked(profile_path.read_bytes(), schema)
+        return data
     except OSError as exc:
         raise InvalidInput(f"profile: {exc.strerror or exc}") from exc
     except (YamlLiteError, UnicodeDecodeError) as exc:

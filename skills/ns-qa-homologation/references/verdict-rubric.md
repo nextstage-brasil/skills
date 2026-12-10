@@ -1,6 +1,6 @@
 # Q7 Verdict rubric
 
-Deterministic verdict of **product** behavior from ledger evidence (ADR-09). Own 4-level scale + confidence (D42): acceptance gate, distinct from `ns-judge` delivery proof; `ns-judge` "no second rubric" stays inside `ns-judge`. Verdict final (D1): no provisional state; human may revert on issue. L1 = informative (local report). Engine: `scripts/qa_verdict_rules.py`.
+Deterministic verdict of **product** behavior from ledger evidence. Own 4-level scale + confidence: acceptance gate, distinct from `ns-judge` delivery proof; `ns-judge` "no second rubric" stays inside `ns-judge`. Verdict final: no provisional state; human may revert on issue. L1 = informative (local report). Engine: `scripts/qa_verdict_rules.py`.
 
 ## Command
 
@@ -22,9 +22,9 @@ Worst status among covering scenarios: `fail` > `blocked` > `not_run` > `flaky` 
 | 4 | `with_reservations` | Any reservation or cap (below) |
 | 5 | `homologated` | None of the above |
 
-**Reservations:** non-critical AC not `pass` (incl. `flaky`); any finding not in row 2. **Caps** (max With reservations): critical AC `flaky` (`verdict.flaky_on_critical_cap`); critical AC `source: derived` (`verdict.derived_critical_cap`); `execution.runner: none` with any critical AC (`policy.runner_none_critical_cap`).
+**Reservations:** non-critical AC not `pass` (incl. `flaky`); any finding not in row 2. **Caps** (max With reservations; fixed, not profile keys): critical AC `flaky`; critical AC `source: derived`; `execution.runner: none` with any critical AC.
 
-Mocked data (`data_source` ≠ `real`) never caps (D25): listed in `mocked` (+ `mock_reason`); report + comment show it apart.
+Mocked data (`data_source` ≠ `real`) never caps: listed in `mocked` (+ `mock_reason`); report + comment show it apart.
 
 ## Confidence
 

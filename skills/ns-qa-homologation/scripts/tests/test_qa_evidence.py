@@ -150,6 +150,17 @@ class AddTests(_EvidenceCase):
         evidence.symlink_to(moved)
         self.assertReason(self.add(), 2, "evidence/ is a symlink: refused")
 
+    def test_pii_closed_by_default(self):
+        """No selectors declared: a screenshot is never pii_scrubbed; none_on_screens is the explicit opt-out."""
+        cases = {"[]": (False, False), "none_on_screens": (True, True)}
+        for value, (scrubbed, declared) in cases.items():
+            with self.subTest(pii_fields=value):
+                self.profile.write_text(re.sub(r"pii_fields: \[[^\]]*\]", f"pii_fields: {value}",
+                                               profile_text()), encoding="utf-8")
+                code, payload = self.add(file=self.source(f"{len(value)}.png", PNG), ledger=False)
+                self.assertEqual(code, 0, payload)
+                self.assertEqual((payload["pii_scrubbed"], payload["pii_declared"]), (scrubbed, declared))
+
     def test_invalid_input_exit_3(self):
         self.assertReason(self.add(file=self.raw / "missing.png"), 3, "not a regular file")
         self.assertReason(self.add("--pii-masked", "#cpf", kind="console", file=self.source("c.log", b"x")), 3,
@@ -162,8 +173,8 @@ class AddTests(_EvidenceCase):
                           "--ledger", str(outside)], cwd=self.root),
             3, "must live in --run-dir",
         )
-        self.profile.write_text(profile_text().replace("pii_masking: dom", "pii_masking: ocr"), encoding="utf-8")
-        self.assertReason(self.add(), 3, "profile /evidence/pii_masking")
+        self.profile.write_text(profile_text().replace("dir: docs/qa/{run_id}", "dir: docs/qa/latest"), encoding="utf-8")
+        self.assertReason(self.add(), 3, "profile /evidence/dir")
         self.assertReason(run_evidence(["add", "--run-dir", str(self.run_dir)]), 3, "usage:")
 
 

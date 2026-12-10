@@ -12,6 +12,11 @@ from datetime import datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path, PurePosixPath
 
+# Skill version (SKILL.md metadata.version; sync test). run.json `skill_version` = the version that created the
+# run: fields added by a version are required only in runs that record it (older run dirs stay resumable).
+SKILL_VERSION = "0.7.0"
+_VERSION = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)$")
+
 # Resource ids are interpolated into commands (docker, git, stack tools): the
 # JSON schemas and templates/qa-env.template.sh enforce this same pattern.
 RESOURCE_ID_PATTERN = r"^(?!.*\.\.)[A-Za-z0-9.][A-Za-z0-9._/:@+-]*$"
@@ -50,6 +55,18 @@ class Rejected(CliError):
 
 class InvalidInput(CliError):
     """Input cannot be read or evaluated (exit 3)."""
+
+
+def version_tuple(version: object) -> tuple[int, int, int] | None:
+    """(major, minor, patch) of a MAJOR.MINOR.PATCH string; None for anything else (absent = pre-0.7.0 run)."""
+    match = _VERSION.match(version) if isinstance(version, str) else None
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def created_since(run: object, version: str) -> bool:
+    """run.json written by skill `version` or later (run.json skill_version); runs without it predate 0.7.0."""
+    recorded = version_tuple(run.get("skill_version")) if isinstance(run, dict) else None
+    return recorded is not None and recorded >= version_tuple(version)
 
 
 def write_text_atomic(path: Path, text: str) -> None:

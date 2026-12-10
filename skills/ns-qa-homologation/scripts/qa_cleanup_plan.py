@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Q10 cleanup planner for ns-qa-homologation. Stdlib only. Executes nothing.
+"""Q10 cleanup planner for ns-qa-homologation. Stdlib only. Executes nothing (saves the plan it prints).
 
 Prints the ordered plan (what to delete, what to keep, why) for one run from its
 run.json + the run outcome; the agent executes the plan step by step and stops
@@ -26,6 +26,7 @@ import json
 import shlex
 import sys
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 MIN_PYTHON = (3, 9)
@@ -44,8 +45,9 @@ from qa_artifacts import (  # noqa: E402
     read_json,
     require_profile_pin,
 )
-from qa_common import InvalidInput, Rejected, load_json  # noqa: E402
+from qa_common import InvalidInput, Rejected, load_json, write_json_atomic  # noqa: E402
 from qa_judge_rules import LOOP_ENDED, LOOP_PASSED, AdherenceMissing, judge  # noqa: E402
+from qa_output import Output, add_verbose  # noqa: E402
 from qa_policy import load_policy  # noqa: E402
 from qa_profile_rules import load_valid_profile  # noqa: E402
 from qa_run_rules import check_run  # noqa: E402
@@ -66,7 +68,9 @@ _CATEGORY = {
     "evidence_dir": "evidence",
 }
 _ALL_CATEGORIES = ("containers", "volumes", "images", "worktrees", "evidence")
-L1_KEPT_FILES = ("report.md", "qa-ledger.json")
+# L1 publishes nothing: the local report and everything it cites survive (trailing / = whole folder).
+L1_KEPT_FILES = ("report.md", "qa-ledger.json", "verdict.json", "qa-judgment.json", "evidence/", "results/")
+PLAN_FILE_NAME = "cleanup-plan.json"
 DEFAULT_LOG = "docs/qa/cleanup.log"
 DEFAULT_SCRIPT = "<environment.script>"
 WORKTREE_PRECONDITIONS = ("no pending changes (never --force)", "branch pushed when it carries commits")
@@ -80,7 +84,7 @@ _REQUIRED_PASSED = {
 }
 # Q8 skipped is accepted only as the script-recorded no-op (--check-run ties skipped to automation.skip_reason).
 _ACCEPTED_STATES = {AUTOMATION_PHASE: TERMINAL_STATES}
-_UPLOADED = ("complete", "not_needed")
+_UPLOADED = ("complete", "not_needed", "withheld")
 _OPEN_STATES = ("failed", "running")
 _ENDING_ANSWERS = ("stop", "do_not_publish")
 
@@ -190,13 +194,22 @@ class _StepFactory:
         return None
 
 
-def _success_decision(resource: dict, level: str, policy: CleanupPolicy, factory: _StepFactory):
+def _withheld(run: dict) -> tuple[str, ...]:
+    """Screenshots Q9 withheld (personal data not masked): the only copy of that evidence, never deleted."""
+    outcome = (run.get("publication") or {}).get("outcome") or {}
+    return tuple(outcome.get("withheld", ()))
+
+
+def _success_decision(resource: dict, level: str, policy: CleanupPolicy, factory: _StepFactory,
+                      withheld: tuple[str, ...] = ()):
     """Return (step, None) to delete or (None, keep entry) to keep, for a fully successful run."""
     category = _CATEGORY[resource["kind"]]
     if category not in policy.on_full_success:
         return None, _keep(resource, f"cleanup.on_full_success excludes {category}")
-    if resource["kind"] == "evidence_dir" and level == "L1" and policy.keep_local_report_at_l1:
-        return factory.delete(resource, L1_KEPT_FILES), None
+    if resource["kind"] == "evidence_dir":
+        kept = L1_KEPT_FILES if level == "L1" and policy.keep_local_report_at_l1 else ()
+        kept_files = (*kept, *(path for path in withheld if not path.startswith(kept)))
+        return factory.delete(resource, kept_files), None
     if _is_agent_worktree(resource) and "repo_root" not in resource:
         return None, _keep(resource, _NO_REPO_ROOT_REASON)
     return factory.delete(resource), None
@@ -212,9 +225,9 @@ def _keep_all_decision(reason: str):
     return lambda resource, *_: (None, _keep(resource, reason))
 
 
-def _decision_for(outcome: str):
+def _decision_for(outcome: str, withheld: tuple[str, ...]):
     if outcome == "success":
-        return _success_decision
+        return partial(_success_decision, withheld=withheld)
     if outcome == "leftover":
         return _leftover_decision
     return _keep_all_decision(_KEEP_ALL_REASONS[outcome])
@@ -243,7 +256,7 @@ def _recomputed_judgment(run_dir: Path, profile: Path) -> tuple[dict | None, lis
 
 def _judge_errors(run: dict, run_path: str, profile: Path) -> list[str]:
     """Q7b proven only by qa-judgment.json of this run, equal to its recomputation, in state passed, or
-    ended below min_score with the human answer publish_anyway (D50; L1 has no such answer: keep all)."""
+    ended below min_score with the human answer publish_anyway (below_min_score pause; L1 has no such answer: keep all)."""
     run_dir = Path(run_path).parent
     path = run_dir / JUDGMENT_FILE
     if not path.is_file():
@@ -331,7 +344,7 @@ def build_plan(run: dict, outcome: str, policy: CleanupPolicy, run_path: str, pr
         errors = _completion_errors(run, level, run_path, profile)
         if errors:
             raise Rejected(*(f"outcome success not proven by run.json {error}" for error in errors))
-    decide = _decision_for(outcome)
+    decide = _decision_for(outcome, _withheld(run))
     factory = _StepFactory(run_path, run["run_id"], policy)
     for resource in _ordered(run["created_resources"]):
         step, kept = decide(resource, level, policy, factory)
@@ -357,24 +370,23 @@ def _load_policy(profile: str | None) -> CleanupPolicy:
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str):
-        _emit({"ok": False, "errors": [f"usage: {message}"]})
+        Output("cleanup_plan").emit({"ok": False, "errors": [f"usage: {message}"]})
         sys.exit(EXIT_INVALID)
 
 
-def _emit(payload: dict) -> None:
-    print(json.dumps({"mode": "cleanup_plan", **payload}, indent=2))
-
-
 def _parse_args(argv: list[str]) -> argparse.Namespace:
-    parser = _Parser(description="ns-qa-homologation Q10 cleanup plan (prints only; executes nothing)")
+    parser = _Parser(description="ns-qa-homologation Q10 cleanup plan (prints + saves the plan; executes nothing)")
     parser.add_argument("--run", required=True, metavar="RUN_JSON")
     parser.add_argument("--outcome", required=True, choices=OUTCOMES)
     parser.add_argument("--profile", metavar="PROFILE_MD", help="QA profile for cleanup.* and environment.script")
+    add_verbose(parser)
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv if argv is not None else sys.argv[1:])
+    run_dir = Path(args.run).parent
+    output = Output("cleanup_plan", verbose=args.verbose, errors_dir=run_dir)
     try:
         try:
             run = load_json(Path(args.run))
@@ -382,17 +394,20 @@ def main(argv: list[str] | None = None) -> int:
             raise InvalidInput(f"run: {exc}") from exc
         profile = Path(args.profile) if args.profile else None
         plan = build_plan(run, args.outcome, _load_policy(args.profile), args.run, profile)
+        write_json_atomic(run_dir / PLAN_FILE_NAME, plan.as_dict())  # qa_report.py render --cleanup-plan (L1)
     except InvalidInput as exc:
-        _emit({"ok": False, "errors": exc.errors})
-        return EXIT_INVALID
+        code, payload = EXIT_INVALID, {"ok": False, "errors": exc.errors}
     except SchemaLiteError as exc:
-        _emit({"ok": False, "errors": [f"bundled schema unsupported: {exc}"]})
-        return EXIT_INVALID
+        code, payload = EXIT_INVALID, {"ok": False, "errors": [f"bundled schema unsupported: {exc}"]}
     except Rejected as exc:
-        _emit({"ok": False, "errors": exc.errors})
-        return EXIT_REJECTED
-    _emit(plan.as_dict())
-    return EXIT_OK
+        code, payload = EXIT_REJECTED, {"ok": False, "errors": exc.errors}
+    except OSError as exc:
+        code, payload = EXIT_INVALID, {"ok": False, "errors": [f"write failed: {exc.strerror or exc}"]}
+    else:
+        code, payload = EXIT_OK, plan.as_dict()
+        output.wrote = [str(run_dir / PLAN_FILE_NAME)]
+    output.emit(payload)
+    return code
 
 
 if __name__ == "__main__":

@@ -26,7 +26,7 @@
     "verdict": { "enum": ["homologated", "with_reservations", "not_homologated", "blocked"] },
     "label_key": {
       "enum": ["verdict_homologated", "verdict_with_reservations", "verdict_not_homologated", "verdict_blocked"],
-      "description": "Key of references/report.template.md i18n table."
+      "description": "Key of the templates/qa-report-i18n.json label table."
     },
     "confidence": {
       "type": "integer",
@@ -70,7 +70,7 @@
     },
     "mocked": {
       "type": "array",
-      "description": "Scenarios run with data_source other than real (D25: listed, never a cap).",
+      "description": "Scenarios run with data_source other than real (listed, never a cap).",
       "items": {
         "type": "object",
         "additionalProperties": false,

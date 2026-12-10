@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 from qa_common import canonical_sha256, find_duplicates
 
-MAX_REVIEW_ROUNDS = 3  # catalog review standard (ADR-18); not a profile key
+MAX_REVIEW_ROUNDS = 3  # catalog review standard; not a profile key
 MIN_STABILITY_RUNS = 2
 APPROVED = "Approved"
 REVIEW_VERDICTS = ("Approved", "Rejected", "Blocked")
@@ -343,7 +343,7 @@ def review_problem(verdict: str, score: float, lint_findings: int) -> str | None
 
 
 def commit_message(prefix: str, subject: str, dev_issue: str) -> str:
-    """D39: wording in the E2E repo's commit_language (subject from the agent); only ids are generated."""
+    """Wording in the E2E repo's commit_language (subject from the agent); only ids are generated."""
     return f"{commit_title(prefix, subject)}\n\n{RELATED} {dev_issue}\n"
 
 

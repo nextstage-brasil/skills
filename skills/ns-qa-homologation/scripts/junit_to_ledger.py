@@ -6,12 +6,14 @@ map to runner-lane scenarios by exact tokens in the test case name, classname or
 enclosing testsuite names: ``@S-n`` (scenario) and/or ``@AC-n`` (criterion; must
 resolve to exactly one runner scenario). Other tokens (``@smoke``, ``@regression``)
 are ignored. Per mapped scenario: one history run appended (outcome, change,
-health unknown, source), a junit evidence entry (sha256) added, and the triage
-replay applied when it is terminal (references/execution-lanes.md).
+health unknown, source; failure = first message line of a failed case, secrets and
+e-mails redacted; spec = the case's or nearest suite's `file` attribute), a junit
+evidence entry (sha256) added, and the triage replay applied when it is terminal
+(references/execution-lanes.md).
 
 Usage:
   junit_to_ledger.py --ledger RUN_DIR/qa-ledger.json --junit results/<name>.xml
-                     [--change S-<n>=<none|env_reset|reseed|spec_fix>]... [--dry-run]
+                     [--change S-<n>=<none|env_reset|reseed|spec_fix>]... [--dry-run] [--verbose]
 
 Exit codes (same contract as qa_gate.py; 1 never returned by design):
   0  merged (at least one scenario got a run); ledger written unless --dry-run.
@@ -41,9 +43,10 @@ if sys.version_info < MIN_PYTHON:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from qa_common import ID_DIGITS, JUNIT_KIND, InvalidInput, Rejected, id_key, write_text_atomic  # noqa: E402
-from qa_junit_rules import JunitCase, map_cases, parse_junit, read_safe_xml, resolve_junit  # noqa: E402
-from qa_junit_rules import scenario_outcome  # noqa: E402
+from qa_junit_rules import JunitCase, ScenarioResult, map_cases, parse_junit, read_safe_xml, resolve_junit  # noqa: E402
+from qa_junit_rules import scenario_result  # noqa: E402
 from qa_ledger_rules import load_valid_ledger  # noqa: E402
+from qa_output import Output, add_verbose  # noqa: E402
 from qa_schema_lite import SchemaLiteError, load_schema  # noqa: E402
 from qa_triage_rules import RUN_CHANGES, TriageError, replay  # noqa: E402
 
@@ -52,6 +55,7 @@ EXIT_REJECTED = 2
 EXIT_INVALID = 3
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 _CHANGE_ARG = re.compile(rf"S-{ID_DIGITS}")
+MODE = "junit_to_ledger"
 _REASON_KEYS = {"not_run": "not_run_reason", "blocked": "blocked_reason"}
 
 
@@ -100,12 +104,20 @@ def _set_status(scenario: dict, status: str, triage: str | None, reason: str | N
             scenario[key] = reason
 
 
-def _apply_run(scenario: dict, outcome: str, change: str, junit: tuple[str, str], resets: int) -> dict:
+def _attempt(result: ScenarioResult, change: str, path: str) -> dict:
+    """History entry of one runner run; failure (fail only) + spec come from the report (failure card)."""
+    attempt = {"outcome": result.outcome, "change": change, "health": "unknown", "signals": [],
+               "suggested_class": None, "source": path}
+    if result.failure is not None:
+        attempt["failure"] = result.failure
+    if result.spec is not None:
+        attempt["spec"] = result.spec
+    return attempt
+
+
+def _apply_run(scenario: dict, result: ScenarioResult, change: str, junit: tuple[str, str], resets: int) -> dict:
     path, digest = junit
-    scenario["history"].append(
-        {"outcome": outcome, "change": change, "health": "unknown", "signals": [], "suggested_class": None,
-         "source": path}
-    )
+    scenario["history"].append(_attempt(result, change, path))
     scenario["attempts"] = len(scenario["history"])
     if not any(entry["kind"] == JUNIT_KIND and entry["path"] == path for entry in scenario["evidence"]):
         scenario["evidence"].append({"kind": JUNIT_KIND, "path": path, "sha256": digest})
@@ -146,7 +158,8 @@ def _merge(ledger: dict, cases: list[JunitCase], changes: dict[str, str], report
     by_id = {item["id"]: item for item in ledger["scenarios"]}
     for scenario_id in sorted(per_scenario, key=id_key):
         labels = [case.label for case in per_scenario[scenario_id]]
-        outcome = scenario_outcome(per_scenario[scenario_id])
+        observed = scenario_result(per_scenario[scenario_id])
+        outcome = observed.outcome
         if outcome == "skipped":
             report.skipped.append({"scenario": scenario_id, "testcases": labels})
             continue
@@ -154,12 +167,12 @@ def _merge(ledger: dict, cases: list[JunitCase], changes: dict[str, str], report
         if closed is not None:  # shared spec re-run: a closed fail/flaky/blocked scenario takes no more runs
             report.ignored_terminal.append({
                 "scenario": scenario_id, "status": closed, "outcome": outcome, "testcases": labels,
-                # a closed fail/flaky/blocked scenario passing unchanged: never ignored, stall (D49) for the human
+                # a closed fail/flaky/blocked scenario passing unchanged: never ignored, stall for the human
                 "contradicts": outcome == "pass",
             })
             continue
         result = _apply_run(
-            by_id[scenario_id], outcome, changes.get(scenario_id, "none"),
+            by_id[scenario_id], observed, changes.get(scenario_id, "none"),
             (report.junit_path, report.junit_sha256), ledger["environment"]["resets"],
         )
         report.scenarios.append({"id": scenario_id, "outcome": outcome, "testcases": labels, **result})
@@ -183,12 +196,8 @@ def _run(args: argparse.Namespace) -> dict:
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str):
-        _emit({"ok": False, "errors": [f"usage: {message}"]})
+        Output(MODE).emit({"ok": False, "errors": [f"usage: {message}"]})
         sys.exit(EXIT_INVALID)
-
-
-def _emit(payload: dict) -> None:
-    print(json.dumps({"mode": "junit_to_ledger", **payload}, indent=2))
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
@@ -198,11 +207,13 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--change", action="append", default=[], metavar="S-N=CHANGE",
                         help="what changed before this run for that scenario (default none)")
     parser.add_argument("--dry-run", action="store_true", help="print the merge; do not write the ledger")
+    add_verbose(parser)
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv if argv is not None else sys.argv[1:])
+    output = Output(MODE, verbose=args.verbose, errors_dir=Path(args.ledger).resolve().parent)
     try:
         payload, code = _run(args), EXIT_OK
     except Rejected as exc:
@@ -211,7 +222,9 @@ def main(argv: list[str] | None = None) -> int:
         payload, code = {"ok": False, "errors": exc.errors}, EXIT_INVALID
     except SchemaLiteError as exc:
         payload, code = {"ok": False, "errors": [f"bundled schema unsupported: {exc}"]}, EXIT_INVALID
-    _emit(payload)
+    if payload.get("written"):
+        output.wrote = [args.ledger]
+    output.emit(payload)
     return code
 
 

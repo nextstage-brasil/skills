@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from qa_automation_rules import GitPolicy
-from qa_profile_rules import load_valid_profile
+from qa_profile_rules import PII_NONE, load_valid_profile
 from qa_schema_lite import load_schema
 
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
@@ -26,6 +26,43 @@ STABILITY_RUNS = 2
 E2E_REVIEWER = "ns-reviewer"
 E2E_REMOTE = "origin"
 E2E_AUTHORING = "auto"
+REPORT_LANGUAGE = "en"
+COMMENT_VISIBILITY = "internal"
+
+
+@dataclass(frozen=True)
+class PiiPolicy:
+    """evidence.pii_fields, closed by default: selectors masked in the DOM before every screenshot, or
+    none_on_screens (screens never show personal data). [] or absent = no screenshot is publishable."""
+
+    selectors: tuple[str, ...] = ()
+    none_on_screens: bool = False
+
+    @classmethod
+    def from_evidence(cls, evidence: dict) -> "PiiPolicy":
+        value = evidence.get("pii_fields")
+        if value == PII_NONE:
+            return cls(none_on_screens=True)
+        return cls(selectors=tuple(value or ()))
+
+    @property
+    def declared(self) -> bool:
+        return self.none_on_screens or bool(self.selectors)
+
+    def state(self, masked: list[str]) -> tuple[bool, list[str]]:
+        """(pii_scrubbed, selectors not masked) of one screenshot."""
+        if self.none_on_screens:
+            return True, []
+        unmasked = [selector for selector in self.selectors if selector not in masked]
+        return bool(self.selectors) and not unmasked, unmasked
+
+    def describe(self) -> str:
+        """Preview row text."""
+        if self.none_on_screens:
+            return f"`{PII_NONE}`: no personal data on screens (confirmed in the profile)"
+        if self.selectors:
+            return f"{len(self.selectors)} selector(s) masked before every screenshot"
+        return "not declared (evidence.pii_fields): every screenshot withheld"
 
 
 @dataclass(frozen=True)
@@ -42,6 +79,10 @@ class QaPolicy:
     status_source: str = "docs/context/gitlab-sync-config.md"
     status_result: dict = field(default_factory=dict)
     qa_issues_mode: str = "separate_project"
+    language: str = REPORT_LANGUAGE
+    comment_visibility: str = COMMENT_VISIBILITY
+    pii: PiiPolicy = field(default_factory=PiiPolicy)
+    credentials_env: tuple[str, ...] = ()
 
     @classmethod
     def from_profile(cls, data: dict) -> "QaPolicy":
@@ -59,6 +100,10 @@ class QaPolicy:
             status_source=tracker["status_source"],
             status_result=dict(tracker.get("status_result") or {}),
             qa_issues_mode=tracker["qa_issues"]["mode"],
+            language=data["language"],
+            comment_visibility=tracker.get("comment_visibility", COMMENT_VISIBILITY),
+            pii=PiiPolicy.from_evidence(data["evidence"]),
+            credentials_env=tuple(data["auth"]["credentials_env"]),
         )
 
 

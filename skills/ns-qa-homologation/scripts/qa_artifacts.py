@@ -6,17 +6,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-import re
-
-from qa_common import InvalidInput, Rejected, load_json, sha256_file
+from qa_common import InvalidInput, Rejected, created_since, load_json, sha256_file
 from qa_ledger_rules import LedgerReport, check_ledger
 from qa_schema_lite import load_schema
-from qa_verdict_rules import VERDICTS
 from qa_yaml_lite import YamlLiteError, parse
 
 TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
-REPORT_TEMPLATE = Path(__file__).resolve().parent.parent / "references" / "report.template.md"
-_VERDICT_LABEL_ROW = re.compile(r"^\| `verdict_([a-z_]+)` \| ([^|]+?) \|$", re.MULTILINE)
+CARD_FIELDS_SINCE = "0.7.0"  # plan entry/steps/expect + ledger failure required from this run version on
 ACCEPTANCE_FILE = "acceptance.yml"
 PLAN_FILE = "plan.yml"
 RUN_FILE = "run.json"
@@ -80,18 +76,26 @@ class CheckedLedger:
     report: LedgerReport
 
 
+def evidence_folder(run: dict) -> str | None:
+    """`<evidence_dir>/evidence` of the run's registered evidence_dir (None: none registered)."""
+    folders = [item["id"] for item in run["created_resources"] if item["kind"] == "evidence_dir"]
+    return f"{folders[0]}/evidence" if folders else None
+
+
+def run_created_since(run_dir: Path, version: str) -> bool:
+    """run.json of the run records skill_version `version` or later (absent run.json / older run: False)."""
+    path = run_dir / RUN_FILE
+    return path.is_file() and created_since(read_json(path, RUN_FILE), version)
+
+
 def checked_ledger(path: Path, run_dir: Path) -> CheckedLedger:
     """Ledger with the Q6 gate rules (--check-ledger), plan.yml included when present/required."""
     ledger = read_json(path, "ledger")
     plan, plan_errors = run_plan_for_ledger(run_dir)
-    report = check_ledger(ledger, run_dir, load_schema(TEMPLATES / "qa-ledger.schema.json"), plan)
+    report = check_ledger(ledger, run_dir, load_schema(TEMPLATES / "qa-ledger.schema.json"), plan,
+                          require_failure=run_created_since(run_dir, CARD_FIELDS_SINCE))
     report.errors[:0] = plan_errors
     return CheckedLedger(ledger=ledger, plan=plan, report=report)
-
-
-def verdict_labels(template: str) -> dict[str, str]:
-    """verdict -> `en` label from the report template i18n table (single source of the label wording)."""
-    return {key: label for key, label in _VERDICT_LABEL_ROW.findall(template) if key in VERDICTS}
 
 
 def require_profile_pin(run: dict, profile: Path) -> None:

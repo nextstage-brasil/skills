@@ -27,10 +27,11 @@ Infer `docs/context/qa-profile.md` from repo evidence. Runs at Q0 when profile a
 | `docs/context/gitlab-sync-config.md` | `tracker.product_project`, QA project, `status_*` keys present | Keys only — never label names into profile |
 | `git remote get-url origin` | `product_project` path fallback | |
 | Login screen / auth middleware in code | `auth.strategy`, `session_check.keys` | `# inferred` unless explicit |
+| Language of recent dev issues + comments (`list_issues`, `read_issue`) | `language` (BCP 47, e.g. `pt-BR`) `# inferred` | Bundled report labels: `en`, `pt-BR`; other tags render `en` |
 
 ## Fixed values (not inferred)
 
-`qa_profile_version: 1`; `isolation: slot`; `runner_retries_during_verification: 0`; `data.location: disposable_env`; `evidence.dir: docs/qa/{run_id}`; `pii_masking: dom`; `cleanup.scope: run_owned_only`; `cleanup.on_failure: keep`; `policy.close_issues: never`; `policy.log_spent_time: never`. Rest: template defaults.
+`qa_profile_version: 1`; `evidence.dir: docs/qa/{run_id}`; `tracker.comment_visibility: internal`. Rest: template defaults. `evidence.pii_fields` never inferred: human lists selectors or writes `none_on_screens` (required at L2+).
 
 ## Rules
 

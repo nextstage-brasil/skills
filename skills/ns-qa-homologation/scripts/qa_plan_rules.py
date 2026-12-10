@@ -164,9 +164,21 @@ def _summary(ctx: _PlanContext) -> dict:
     }
 
 
+CARD_FIELDS = ("entry", "steps", "expect")
+
+
+def _card_field_errors(plan: dict) -> list[str]:
+    """Failure-card fields (report §2): written at Q4 for every scenario of a run created by 0.7.0+."""
+    return [f"plan.yml /scenarios/{index}: {scenario['id']} missing '{name}' (failure card: where / steps / "
+            "expected; required for runs created by 0.7.0+)"
+            for index, scenario in enumerate(plan["scenarios"]) for name in CARD_FIELDS if name not in scenario]
+
+
 def check_plan(
-    acceptance: object, plan: object, acceptance_schema: SchemaLite, plan_schema: SchemaLite
+    acceptance: object, plan: object, acceptance_schema: SchemaLite, plan_schema: SchemaLite,
+    require_card_fields: bool = False,
 ) -> PlanReport:
+    """require_card_fields: run.json records skill_version 0.7.0+ (older run dirs stay valid without them)."""
     errors = [f"acceptance.yml {error}" for error in acceptance_schema.validate(acceptance)]
     errors += [f"plan.yml {error}" for error in plan_schema.validate(plan)]
     if errors:
@@ -175,4 +187,6 @@ def check_plan(
     report = PlanReport(waivers=plan["waivers"], summary=_summary(ctx))
     for check in _CROSS_CHECKS:
         report.errors.extend(check(ctx))
+    if require_card_fields:
+        report.errors.extend(_card_field_errors(plan))
     return report

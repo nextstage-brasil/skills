@@ -101,7 +101,7 @@ def _missing_items(ledger: dict, results: list[CriterionResult], blocked_reasons
 
 
 def _mocked(ledger: dict) -> list[dict]:
-    """D25: mocked data never caps the verdict; listed apart for the reader."""
+    """Mocked data never caps the verdict; listed apart for the reader."""
     mocked = []
     for scenario in ledger["scenarios"]:
         if scenario["data_source"] == "real":
@@ -145,14 +145,14 @@ class _Rubric:
         return reasons
 
     def caps(self) -> list[str]:
-        caps = [f"critical {item.id} flaky: verdict.flaky_on_critical_cap" for item in self._critical("flaky")]
+        caps = [f"critical {item.id} flaky: flaky critical criterion cap" for item in self._critical("flaky")]
         caps.extend(
-            f"critical {item.id} derived (assumption): verdict.derived_critical_cap"
+            f"critical {item.id} derived (assumption): derived critical criterion cap"
             for item in self._results
             if item.criticality == "critical" and item.source == "derived"
         )
         if self._policy.runner_none and any(item.criticality == "critical" for item in self._results):
-            caps.append("execution.runner none with critical criteria: policy.runner_none_critical_cap")
+            caps.append("execution.runner none with critical criteria: no-runner cap")
         return caps
 
     def _reservations(self) -> list[str]:

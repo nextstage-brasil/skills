@@ -14,6 +14,22 @@ Approved decisions D0.1–D6.11 from the homologator review, shipped in waves. O
 | Cross-skill paths | — | `ns-qa-homologation`, `ns-coder` `SKILL.md`: 3 wrong-depth `../../ns-harness/` links → `../ns-harness/` (`validate-skill-links.js` green) |
 | CI | — | Homologator tests run by `unittest discover` (no hand-kept file list; `test_qa_ancestry.py` was missing). `mutate_qa_gate.py` → `test_mutate_qa_gate.py`. New job, matrix Python 3.9 + 3.12 |
 
+### Wave 1 — readable report, slimmer profile, publication protections
+
+| Surface | Version | Change |
+| ------- | ------- | ------ |
+| `ns-qa-homologation` report | 0.6.0 → 0.7.0 | `report.md` rendered by new `scripts/qa_report.py render\|check` (`qa_report_rules.py`, `qa_report_sections.py`, `qa_markdown.py`) from run artifacts; agent fills only slots `conclusion`, `card-note:S-<n>` (one line, ≤ 300 chars). New tree: §1 summary + counts + next action per role, §2 failure cards (`<details open>`), §3–§6 tables + collapsed detail, §7 technical, §8 completeness + next steps. `references/report.template.md` removed → `references/report-rendering.md` |
+| Labels | 0.7.0 | `templates/qa-report-i18n.json` (`en`, `pt-BR`; `qa_i18n.py`): every heading, enum label, summary line. Other `language` → `en` + `--check-profile` warning. Publication guard refuses verdict labels in `en` + profile language (`Bloqueado` case-sensitive like `Blocked`) |
+| Summary block | 0.7.0 | `qa_summary.py`: verdict label + meaning, confidence, "test completeness" score, loop label; reasons moved to report §7. L1: in §1; L2+: comment part 1 |
+| Plan / ledger | 0.7.0 | `plan.yml` scenario `entry`, `steps[]`, `expect`; ledger history run `failure` (`junit_to_ledger.py`: first message line, secrets + e-mails redacted, ≤ 300) + `spec`. Required only for runs whose `run.json` `skill_version` ≥ 0.7.0 (`--check-plan`, `--check-ledger`); `--check-ledger` re-derives both from JUnit. `env.json` `data[].scenarios` optional |
+| `run.json` | 0.7.0 | `skill_version` (Q0, from `--check-profile` output). Outcome `evidence_upload: withheld` + `withheld[]` |
+| Profile | 0.7.0 | 22 keys with one valid value or no reader removed (list: `profile-schema-policy.md` → Removed keys). Old profile: key dropped + warning; other value → error. `policy` optional. New `tracker.comment_visibility` (`internal` default → `add_issue_comment` `internal: true`). Placeholder errors say required / optional; pattern errors carry a hint. `profile-discovery.md` infers `language` |
+| PII | 0.7.0 | `evidence.pii_fields` closed by default: selectors, or `none_on_screens`; required at L2+; `[]`/absent → screenshots `pii_scrubbed: false` → withheld (never posted, kept by Q10 at every level). Judge gap actionable only when selectors declared |
+| Publication | 0.7.0 | Preview runs `qa_report.py check` for 0.7.0+ runs; secret scan (JWT, GitLab tokens, bearer, credential assignments, private keys, `auth.credentials_env` values) refuses preview; comment splitter keeps every part's `<details>` balanced (close + reopen with "(continued)"), never leaves a near-empty part |
+| Script output | 0.7.0 | Every script prints one compact JSON line (`ok`, `wrote`, `summary`; failure: 10 errors + `error_count` + `errors_file`); `--verbose` = previous full JSON (`qa_output.py`) |
+| Cleanup | 0.7.0 | L1 keeps `report.md`, `qa-ledger.json`, `verdict.json`, `qa-judgment.json`, `evidence/`, `results/`. Planner writes `cleanup-plan.json`; `qa_report.py render --cleanup-plan` lists kept resources in §8 |
+| Ids | 0.7.0 | Planning ids (ADR / D / P numbers) removed from skill files; cap reasons renamed (`flaky critical criterion cap`, `derived critical criterion cap`, `no-runner cap`); "D50 pause" → `below_min_score` pause. Sync test keeps them out |
+
 ## Breaking change — harness installs no third-party skills (2026-11-30)
 
 Third-party skills (unpinned upstream content, run with agent permissions) leave install flow.

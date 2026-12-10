@@ -201,7 +201,7 @@
           "score_after": { "$ref": "#/$defs/score" },
           "resume": {
             "const": true,
-            "description": "Round started by a human 'continue' after the cycle ended below judge.min_score (D50); allowed after a round without score gain."
+            "description": "Round started by a human 'continue' after the cycle ended below judge.min_score (below_min_score pause); allowed after a round without score gain."
           },
           "added": {
             "type": "array",
@@ -262,6 +262,17 @@
           "type": "string",
           "pattern": "^results/[A-Za-z0-9][A-Za-z0-9._-]*\\.xml$",
           "description": "JUnit file of this run; required on runner lane (its outcome for the scenario must match), absent on browser lane."
+        },
+        "failure": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 300,
+          "description": "What was observed on a failed run (failure card 'Got'): runner = first line of the JUnit failure message (junit_to_ledger.py, secrets and e-mails redacted); browser = observed text written by the agent. Failed runs only; required on them in runs created by 0.7.0+."
+        },
+        "spec": {
+          "type": "string",
+          "pattern": "^(?!.*\\.\\.)[A-Za-z0-9_@+][A-Za-z0-9._/@+-]*$",
+          "description": "Runner spec file of this run, relative to the E2E root, from the JUnit report (junit_to_ledger.py); used for the rerun command."
         }
       }
     },

@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from qa_common import ID_DIGITS, InvalidInput, Rejected  # noqa: E402
 from qa_ledger_rules import load_valid_ledger  # noqa: E402
+from qa_output import Output, add_verbose  # noqa: E402
 from qa_schema_lite import SchemaLiteError, load_schema  # noqa: E402
 from qa_triage_rules import TriageError, replay  # noqa: E402
 
@@ -43,18 +44,15 @@ _SCENARIO_ID = re.compile(rf"^S-{ID_DIGITS}$")
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str):
-        _emit({"ok": False, "errors": [f"usage: {message}"]})
+        Output("triage").emit({"ok": False, "errors": [f"usage: {message}"]})
         sys.exit(EXIT_INVALID)
-
-
-def _emit(payload: dict) -> None:
-    print(json.dumps({"mode": "triage", **payload}, indent=2))
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser = _Parser(description="ns-qa-homologation failure triage (prints the decision; writes nothing)")
     parser.add_argument("--ledger", required=True, metavar="QA_LEDGER_JSON")
     parser.add_argument("--scenario", required=True, metavar="S-N")
+    add_verbose(parser)
     return parser.parse_args(argv)
 
 
@@ -82,7 +80,7 @@ def main(argv: list[str] | None = None) -> int:
         code, payload = EXIT_INVALID, {"ok": False, "errors": exc.errors}
     except SchemaLiteError as exc:
         code, payload = EXIT_INVALID, {"ok": False, "errors": [f"bundled schema unsupported: {exc}"]}
-    _emit(payload)
+    Output("triage", verbose=args.verbose).emit(payload)
     return code
 
 

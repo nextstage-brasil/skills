@@ -7,6 +7,7 @@ import copy
 import hashlib
 import json
 import re
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -38,13 +39,17 @@ status_homologation_rejected: "Status: Rejected"
 """
 
 
-def _run_script(script: Path, args: list[str], cwd: Path | None) -> tuple[int, dict]:
+def _run_script(script: Path, args: list[str], cwd: Path | None, verbose: bool = True,
+                env: dict | None = None) -> tuple[int, dict]:
+    """Exit code + stdout JSON; verbose (default) = full result (scripts print a compact line without it).
+    env: extra variables on top of the current environment."""
     result = subprocess.run(
-        [sys.executable, str(script), *args],
+        [sys.executable, str(script), *args, *(["--verbose"] if verbose else [])],
         text=True,
         capture_output=True,
         cwd=str(cwd) if cwd else None,
         check=False,
+        env={**os.environ, **env} if env else None,
     )
     payload = json.loads(result.stdout) if result.stdout.strip() else {}
     return result.returncode, payload
@@ -463,13 +468,7 @@ MR_URL = "https://gitlab.example.com/group/e2e/-/merge_requests/5"
 
 
 def run_automation(args: list[str], cwd: Path | None = None, env: dict | None = None) -> tuple[int, dict]:
-    if env is None:
-        return _run_script(AUTOMATION, args, cwd)
-    import os
-
-    result = subprocess.run([sys.executable, str(AUTOMATION), *args], text=True, capture_output=True,
-                            cwd=str(cwd) if cwd else None, check=False, env={**os.environ, **env})
-    return result.returncode, json.loads(result.stdout) if result.stdout.strip() else {}
+    return _run_script(AUTOMATION, args, cwd, env=env)
 
 
 def run_lint(args: list[str], cwd: Path | None = None) -> tuple[int, dict]:

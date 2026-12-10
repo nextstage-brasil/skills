@@ -45,6 +45,7 @@ if sys.version_info < MIN_PYTHON:
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lint_e2e_antipatterns import CONFIG_NAME, LintInputError, lint_files, load_config  # noqa: E402
+from qa_output import Output, add_verbose  # noqa: E402
 from qa_artifacts import (  # noqa: E402
     JUDGMENT_FILE,
     LEDGER_FILE,
@@ -321,7 +322,7 @@ def command_record_run(ctx: _Context, args: argparse.Namespace) -> dict:
 def command_record_review(ctx: _Context, args: argparse.Namespace) -> dict:
     automation = ctx.open_automation()
     if len(automation["reviews"]) >= MAX_REVIEW_ROUNDS:
-        raise Rejected(f"max {MAX_REVIEW_ROUNDS} review rounds reached (ADR-18): stall, ask the human")
+        raise Rejected(f"max {MAX_REVIEW_ROUNDS} review rounds reached: stall, ask the human")
     current = ctx.current_specs(automation)
     root = Path(ctx.worktree())
     config_sha256 = _lint_config_sha256(ctx.checkout(), root / ctx.e2e_subdir())
@@ -486,12 +487,8 @@ _COMMANDS = {
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str):
-        _emit({"ok": False, "errors": [f"usage: {message}"]})
+        Output("automation").emit({"ok": False, "errors": [f"usage: {message}"]})
         sys.exit(EXIT_INVALID)
-
-
-def _emit(payload: dict) -> None:
-    print(json.dumps({"mode": "automation", **payload}, indent=2, ensure_ascii=False))
 
 
 def _score(value: str) -> float:
@@ -515,6 +512,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         sub.add_argument("--run-dir", required=True, metavar="RUN_DIR")
         sub.add_argument("--profile", required=True, metavar="PROFILE_MD")
         sub.add_argument("--repo", default=".", help="project root (worktree repo_root is relative to it)")
+        add_verbose(sub)
     sub_for = commands.choices
     sub_for["plan"].add_argument("--title", help="dev issue title (branch_pattern {slug})")
     sub_for["specs"].add_argument("--spec", action="append", required=True, metavar="PATH")
@@ -534,22 +532,20 @@ def main(argv: list[str] | None = None) -> int:
         ctx = load_context(Path(args.run_dir), Path(args.profile), Path(args.repo), args.command != "status")
         result = _COMMANDS[args.command](ctx, args)
     except InvalidInput as exc:
-        _emit({"command": args.command, "ok": False, "errors": exc.errors})
-        return EXIT_INVALID
+        code, payload = EXIT_INVALID, {"ok": False, "errors": exc.errors}
     except SchemaLiteError as exc:
-        _emit({"command": args.command, "ok": False, "errors": [f"bundled schema unsupported: {exc}"]})
-        return EXIT_INVALID
+        code, payload = EXIT_INVALID, {"ok": False, "errors": [f"bundled schema unsupported: {exc}"]}
     except Rejected as exc:
-        _emit({"command": args.command, "ok": False, "errors": exc.errors})
-        return EXIT_REJECTED
+        code, payload = EXIT_REJECTED, {"ok": False, "errors": exc.errors}
     except AutomationError as exc:
-        _emit({"command": args.command, "ok": False, "errors": [str(exc)]})
-        return EXIT_REJECTED
+        code, payload = EXIT_REJECTED, {"ok": False, "errors": [str(exc)]}
     except OSError as exc:
-        _emit({"command": args.command, "ok": False, "errors": [f"write failed: {exc.strerror or exc}"]})
-        return EXIT_INVALID
-    _emit({"command": args.command, "ok": True, "errors": [], **result})
-    return EXIT_OK
+        code, payload = EXIT_INVALID, {"ok": False, "errors": [f"write failed: {exc.strerror or exc}"]}
+    else:
+        code, payload = EXIT_OK, {"ok": True, "errors": [], **result}
+    output = Output("automation", verbose=args.verbose, errors_dir=Path(args.run_dir))
+    output.emit({"command": args.command, **payload})
+    return code
 
 
 if __name__ == "__main__":

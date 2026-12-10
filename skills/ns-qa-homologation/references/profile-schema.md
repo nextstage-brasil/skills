@@ -1,6 +1,6 @@
 # QA profile schema
 
-Consumer file: `docs/context/qa-profile.md` — Markdown + one fenced `yaml` block. Profile = **only** place for project QA values; skill reads keys, never hardcodes values. Q0 validates via `scripts/qa_gate.py --check-profile` (machine form: `templates/qa-profile.schema.json`). Invalid value / missing required key / unknown key (typo guard) / unfilled `<placeholder>` → exit 3, stop at Q0 with reason.
+Consumer file: `docs/context/qa-profile.md` — Markdown + one fenced `yaml` block. Profile = **only** place for project QA values; skill reads keys, never hardcodes values. Q0 validates via `scripts/qa_gate.py --check-profile` (machine form: `templates/qa-profile.schema.json`). Invalid value / missing required key / unknown key (typo guard) / unfilled `<placeholder>` → exit 3, stop at Q0 with reason. Placeholder errors say `(required)` or `(optional: delete the line)`; pattern errors carry a `hint:` (`qa_profile_rules.PLACEHOLDER_HINTS`, `_PATTERN_HINTS`).
 
 Full example: `templates/qa-profile.template.md`. Section `execution`: `profile-schema-execution.md`. Sections `data`, `evidence`, `cleanup`, `verdict`, `judge`, `policy` + **Autonomy** table: `profile-schema-policy.md`.
 
@@ -20,7 +20,11 @@ Stdlib parser (`scripts/qa_yaml_lite.py`); no PyYAML — same result on every ho
 
 | Rule | Result |
 | ---- | ------ |
-| Scalar `<...>` left in profile | error |
+| Scalar `<...>` left in profile | error (+ required / optional hint) |
+| Key removed in 0.7.0 (`profile-schema-policy.md` → Removed keys) | dropped before validation: warning when value = old fixed value or key had no effect; error otherwise |
+| `evidence.pii_fields` absent at L2+ | error |
+| `evidence.pii_fields: []` | warning: every screenshot unpublishable |
+| `language` without bundled report labels | warning: report renders `en` |
 | `judge.weights` sum ≠ 10 | error |
 | Status key absent from `status_source` (or file missing) | warning; step skipped at run time |
 | `evidence.dir` outside `docs/qa/` | warning (may get versioned) |
@@ -31,7 +35,7 @@ Stdlib parser (`scripts/qa_yaml_lite.py`); no PyYAML — same result on every ho
 | `execution.e2e_git` names invalid (`profile-schema-execution.md`); L3 `e2e_root` not project-relative | error |
 | Unknown `browser_tool_preference` id | warning; skipped |
 
-Output JSON: `autonomy_declared`, `autonomy_effective`, `autonomy_caps` (reasons), `inferred`, `warnings`, `profile_sha256`.
+Output JSON: `autonomy_declared`, `autonomy_effective`, `autonomy_caps` (reasons), `inferred`, `warnings`, `profile_sha256`, `skill_version` (Q0 writes it to `run.json`).
 
 ## Fields
 
@@ -42,14 +46,13 @@ Output JSON: `autonomy_declared`, `autonomy_effective`, `autonomy_caps` (reasons
 | Key | R | Type / values | Default | Rule |
 | --- | - | ------------- | ------- | ---- |
 | `qa_profile_version` | R | int | — | `1` |
-| `language` | R | BCP 47 tag | — | Report + tracker comments. Skill prose stays English |
+| `language` | R | BCP 47 tag | — | Report + tracker comments. Bundled report labels (`templates/qa-report-i18n.json`): `en`, `pt-BR` (exact tag, else same primary subtag); other tags render `en` + warning. Skill prose stays English |
 | `autonomy_level` | R | `L0`\|`L1`\|`L2`\|`L3` | — | New project: `L1`. See **Autonomy** |
 
 ### `tracker` (GitLab only)
 
 | Key | R | Type / values | Default | Rule |
 | --- | - | ------------- | ------- | ---- |
-| `kind` | R | `gitlab-mcp` | — | No other tracker |
 | `mcp_server` | R | string | — | GitLab MCP server name |
 | `product_project` | R | path \| id | — | Dev issues project |
 | `qa_issues.mode` | R | `separate_project`\|`same_project`\|`none` | — | Where homologation issues live |
@@ -63,6 +66,7 @@ Output JSON: `autonomy_declared`, `autonomy_effective`, `autonomy_caps` (reasons
 | `status_sync.qa_from` / `qa_running` | R* (mode ≠ `none`) | config key | — | QA issue: `qa_from` → `qa_running` at Q1 |
 | `status_result.homologated` / `homologation_rejected` | R* (mode ≠ `none`) | config key | — | QA issue status at Q9. With reservations / Blocked → no change (stays `qa_running`) |
 | `mr_edit` | — | `glab`\|`none` | `none` | Optional MR edit via `glab`; no new MCP tool |
+| `comment_visibility` | — | `internal`\|`public` | `internal` | Q9 comment `internal` flag. `public` = every issue reader (customers included) |
 | `attachments.max_per_comment` | — | int ≥1 | `10` | `upload_url` used exactly as MCP returns |
 
 `R*` = value MUST be a key in `status_source`. Status applied via `set_issue_status` only.
@@ -95,7 +99,6 @@ Run proceeds past Q1 only when every **applicable** side is in its `*_running` s
 | `script` | when `script` | path | — | qa-env script: `qa-env-contract.md`; scaffold `../templates/qa-env.template.sh` |
 | `url` | when `url` | URL | — | Dedicated run env (see `provider`) |
 | `version_url` | when `url` | URL | — | Returns deployed commit (bare SHA or JSON `commit`); compared with MR commit at Q5 |
-| `isolation` | R | `slot` | — | Env dedicated to run (`script` run-owned, `url` external). Shared env forbidden; test data only there (`data.location`) |
 | `health_checks[]` | when `script`/`url` | `{kind: http, url, expect}` \| `{kind: login}` | — | All pass → env healthy. `{name}` in `url` = qa-env `urls` entry |
 | `timeouts.up` / `seed` / `reset` / `default` | — | int seconds ≥1 | `1800`, `600`, `600`, `120` | Per qa-env call; exceeded → ENV failure |
 
@@ -107,4 +110,5 @@ Run proceeds past Q1 only when every **applicable** side is in its `*_running` s
 | `credentials_env` | R | string[] | — | Env var **names** only. **FORBIDDEN:** values in profile |
 | `credentials_file` | — | path | — | Gitignored single source; never printed |
 | `session_check` | — | `{kind, keys[]}` | — | Reuse session when keys present |
-| `profile_under_test` | — | string | — | Role/profile used in tests |
+
+Env always dedicated to run (`script` run-owned slot, `url` external); shared env forbidden; test data only there.

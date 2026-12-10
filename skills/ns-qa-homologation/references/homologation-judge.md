@@ -1,6 +1,6 @@
 # Q7b Homologation judge
 
-Score 0–10 of the **homologation itself** (ADR-25, D44–D47): can the verdict be trusted? Verdict judges product (Q7); this judges test work. Script dominates; only LLM part = scenario ↔ AC adherence, recorded in ledger before the script runs (D47, same session). Engine: `scripts/qa_judge_rules.py`; CLI `scripts/qa_judge.py`.
+Score 0–10 of the **homologation itself**: can the verdict be trusted? Verdict judges product (Q7); this judges test work. Script dominates; only LLM part = scenario ↔ AC adherence, recorded in ledger before the script runs (same session). Engine: `scripts/qa_judge_rules.py`; CLI `scripts/qa_judge.py`.
 
 ## 1. Adherence (agent)
 
@@ -18,7 +18,7 @@ Score = Σ weight × ratio, rounded half up to 2 decimals. Weights `judge.weight
 | `depth` | Σ AC weight × (required types with an adherent scenario / required) / Σ weight. Required = `test-design.md` minimum (critical/high: positive + negative + business_rule; medium/low: positive). Waived type = missing |
 | `impact` | `plan.yml` areas with ≥1 scenario adherent to one of its ACs / areas. No area (no diff) = 1 |
 | `evidence` | Executed scenarios with every screenshot `pii_scrubbed` and (browser lane) tool lacking none of `console`/`network` that `evidence.capture` asks / executed |
-| `data_realism` | Mean over executed: `real` 1 · `db_fixture` 0.5 · `response_intercept` 0 (D25: never caps verdict, costs here) |
+| `data_realism` | Mean over executed: `real` 1 · `db_fixture` 0.5 · `response_intercept` 0 (never caps verdict, costs here) |
 | `stability` | Mean over executed: `flaky` 0 · passed after ≥1 `spec_fix` run 0.5 · else 1 |
 
 No executed scenario → evidence / data_realism / stability = 0. Machine evidence + hashes already enforced by the ledger gate. Upload status is outside the judge: Q7b precedes Q9; a failed upload shows as Q9 reservation + `evidence_upload: partial`.
@@ -35,19 +35,19 @@ No executed scenario → evidence / data_realism / stability = 0. Machine eviden
 | | Flaky; spec fixes used; browser tool lacks a capture capability |
 | | Any gap while ledger `blocked_reasons` non-empty (verdict Blocked) |
 
-## 4. Completion loop (D45, D50)
+## 4. Completion loop
 
 `loop.state`, first match:
 
 | State | When | Do |
 | ----- | ---- | -- |
 | `passed` | score ≥ `judge.min_score` (default 8.5) | Q7b `passed` |
-| `ended_below_min` | no actionable gap, **or** last round raised no score | D50 pause (below), every level |
+| `ended_below_min` | no actionable gap, **or** last round raised no score | `below_min_score` pause (below), every level |
 | `complement` | else | Round: Q4 plan **only** actionable gaps → Q5 (seed if needed) → Q6 → Q7 `--verdict` → adherence for new scenarios → `qa_judge.py --record-round [--added <gap item>]...` |
 
 Rounds follow checkpoint + stall rules (`failure-triage.md`). `--record-round` appends ledger `judge_rounds` `{round, score_before, score_after, added[, resume]}` (`added` default = scenario ids new since last judgment). `qa-judgment.json` stores sha256 of `judge_rounds` + `adherence` + ledger fingerprint. Script refuses: `judge_rounds` differing from the previous judgment's (hand edit) or present without a previous judgment; with `--record-round`: no previous judgment, previous `passed`, nothing changed, nothing added, previous `ended_below_min` without human `continue` (then `resume: true`); without it: ledger or adherence changed since last judgment. Ledger gate: round numbers 1..n, `score_before` = previous `score_after`, round without gain is last unless next has `resume: true`.
 
-**D50 pause (every level, `ended_below_min`):** publish nothing (no comment, no status). `run.json` pause `{reason: below_min_score, phase: Q7b}`; show score, rounds, remaining gaps; wait indefinitely; delete nothing (Q10 `paused`). Q7b passes only after an answer allowing it:
+**`below_min_score` pause (every level, `ended_below_min`):** publish nothing (no comment, no status). `run.json` pause `{reason: below_min_score, phase: Q7b}`; show score, rounds, remaining gaps; wait indefinitely; delete nothing (Q10 `paused`). Q7b passes only after an answer allowing it:
 
 | Answer | Effect |
 | ------ | ------ |

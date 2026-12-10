@@ -61,8 +61,9 @@ class QaFixture {
     return run(python, [join(scriptsDir, 'qa_gate.py'), ...args]);
   }
 
+  /** --verbose: the full plan (the default stdout is one compact line). */
   cleanupPlan(runPath, outcome) {
-    return run(python, [join(scriptsDir, 'qa_cleanup_plan.py'), '--run', runPath, '--outcome', outcome]);
+    return run(python, [join(scriptsDir, 'qa_cleanup_plan.py'), '--run', runPath, '--outcome', outcome, '--verbose']);
   }
 
   /** Runs one qa-env command and asserts its stdout keeps the contract. */

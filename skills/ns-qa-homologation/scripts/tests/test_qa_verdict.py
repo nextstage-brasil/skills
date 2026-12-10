@@ -26,6 +26,7 @@ from qa_fixtures import (
     write_repo_with_profile,
 )
 from qa_common import round_half_up  # noqa: E402  (qa_fixtures puts scripts/ on sys.path)
+from qa_i18n import Labels, languages  # noqa: E402
 from qa_policy import (  # noqa: E402
     BLOCKED_SCENARIO_RATIO,
     CRITICALITY_WEIGHTS,
@@ -40,7 +41,6 @@ from qa_verdict_rules import AC_STATUS_ORDER, DERIVED_FACTOR, FLAKY_CREDIT, VERD
 VERDICT_SCHEMA = load_schema(SKILL / "templates" / "qa-verdict.schema.json")
 RUBRIC_DOC = SKILL / "references" / "verdict-rubric.md"
 POLICY_DOC = SKILL / "references" / "profile-schema-policy.md"
-REPORT_TEMPLATE = SKILL / "references" / "report.template.md"
 
 
 def _scenario(sid: str, covers: list[str], status: str = "pass", **extra) -> dict:
@@ -164,11 +164,11 @@ class RubricTests(unittest.TestCase):
     def test_caps(self):
         cases = {
             "flaky critical": (_ledger(TWO_ACS, _two("flaky")), QaPolicy(),
-                               "critical AC-1 flaky: verdict.flaky_on_critical_cap"),
+                               "critical AC-1 flaky: flaky critical criterion cap"),
             "derived critical": (_ledger([("AC-1", "critical", "derived"), ("AC-2", "medium", "issue")], _two()),
-                                 QaPolicy(), "critical AC-1 derived (assumption): verdict.derived_critical_cap"),
+                                 QaPolicy(), "critical AC-1 derived (assumption): derived critical criterion cap"),
             "runner none": (_ledger(TWO_ACS, _two()), QaPolicy(runner_none=True),
-                            "execution.runner none with critical criteria: policy.runner_none_critical_cap"),
+                            "execution.runner none with critical criteria: no-runner cap"),
         }
         for name, (ledger, policy, cap) in cases.items():
             with self.subTest(case=name):
@@ -183,7 +183,7 @@ class RubricTests(unittest.TestCase):
     def test_caps_listed_even_when_stronger_row_decides(self):
         result = self._verdict(_ledger([("AC-1", "critical", "derived")], [_scenario("S-1", ["AC-1"], "fail")]))
         self.assertEqual(result["verdict"], "not_homologated")
-        self.assertEqual(result["caps"], ["critical AC-1 derived (assumption): verdict.derived_critical_cap"])
+        self.assertEqual(result["caps"], ["critical AC-1 derived (assumption): derived critical criterion cap"])
 
     def test_worst_status_wins_per_criterion(self):
         for statuses, expected in ((("pass", "flaky"), "flaky"), (("flaky", "not_run"), "not_run"),
@@ -336,7 +336,7 @@ class VerdictCliTests(unittest.TestCase):
         code, payload = run_gate(["--verdict", str(run_dir / "qa-ledger.json"), "--profile",
                                   str(context / "qa-profile.md")], cwd=self.root)
         self.assertEqual(code, 0, payload)
-        self.assertEqual(payload["caps"], ["execution.runner none with critical criteria: policy.runner_none_critical_cap"])
+        self.assertEqual(payload["caps"], ["execution.runner none with critical criteria: no-runner cap"])
 
 
 class VerdictSyncTests(unittest.TestCase):
@@ -351,9 +351,12 @@ class VerdictSyncTests(unittest.TestCase):
         self.assertIn(order, text)
 
     def test_verdicts_have_report_labels(self):
-        text = REPORT_TEMPLATE.read_text(encoding="utf-8")
-        for verdict in VERDICTS:
-            self.assertRegex(text, rf"\| `verdict_{verdict}` \| [^|]+ \|")
+        for language in languages():
+            labels = Labels(language)
+            for verdict in VERDICTS:
+                with self.subTest(language=language, verdict=verdict):
+                    self.assertTrue(labels.has(f"verdict_{verdict}"))
+                    self.assertTrue(labels.has(f"meaning_{verdict}"))
 
     def test_profile_defaults_match_template_and_docs(self):
         template = filled_profile_text()

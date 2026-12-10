@@ -306,10 +306,12 @@ class CheckProfileTests(ReasonAssertions):
             "teardown vs provider": ({"teardown: discard_env": "teardown: none"}, '/data/teardown: must equal "discard_env"'),
             "judge sum": ({"coverage: 3,": "coverage: 4,"}, "judge.weights: must sum to 10, got 11"),
             "unknown key": ({"qa_profile_version: 1\n": "qa_profile_version: 1\nlanguag: en\n"}, "unknown key 'languag'"),
-            "never close": ({"close_issues: never": "close_issues: auto"}, "/policy/close_issues: must equal"),
-            "runner retries": (
-                {"runner_retries_during_verification: 0": "runner_retries_during_verification: 1"},
-                "/execution/runner_retries_during_verification: must equal 0",
+            "removed key with another value": (
+                {"  e2e_reviewer: ns-reviewer": "  e2e_reviewer: ns-reviewer\n  close_issues: auto"},
+                "policy.close_issues: removed in 0.7.0; only never was ever valid"),
+            "removed runner retries": (
+                {"  stability_runs: 2": "  stability_runs: 2\n  runner_retries_during_verification: 1"},
+                "execution.runner_retries_during_verification: removed in 0.7.0; only 0 was ever valid",
             ),
             "L3 without e2e_git field": (
                 {"autonomy_level: L1  ": "autonomy_level: L3  ", "    base_branch: filled-": "    base_branch_x: filled-"},
@@ -726,3 +728,98 @@ class CheckPlanTests(ReasonAssertions):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ProfileWaveOneTests(ReasonAssertions):
+    """0.7.0 profile rules: removed keys, closed-by-default PII, language labels, placeholder/pattern hints."""
+
+    def _run(self, text: str) -> tuple[int, dict]:
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = write_repo_with_profile(Path(tmp), text)
+            return run_gate(["--check-profile", str(profile), "--repo", tmp])
+
+    def test_removed_keys_with_old_value_only_warn(self):
+        text = filled_profile_text({
+            "  e2e_reviewer: ns-reviewer": "  e2e_reviewer: ns-reviewer\n  close_issues: never",
+            "auth:\n": "auth:\n  profile_under_test: admin\n",
+        })
+        code, payload = self._run(text)
+        self.assertEqual(code, 0, payload)
+        self.assertReason(payload["warnings"], "policy.close_issues: removed in 0.7.0 (fixed behaviour, always never)")
+        self.assertReason(payload["warnings"], "auth.profile_under_test: removed in 0.7.0 (no script reads it)")
+
+    def test_skill_version_reported(self):
+        from qa_common import SKILL_VERSION
+
+        code, payload = self._run(filled_profile_text())
+        self.assertEqual((code, payload["skill_version"]), (0, SKILL_VERSION))
+
+    def test_pii_fields_states(self):
+        l2 = {"autonomy_level: L1  ": "autonomy_level: L2  "}
+        absent = re.sub(r"\n  pii_fields: [^\n]*", "", filled_profile_text(l2))
+        code, payload = self._run(absent)
+        self.assertEqual(code, 3, payload)
+        self.assertReason(payload["errors"], "evidence.pii_fields: required at L2")
+        declared = re.sub(r"pii_fields: \[[^\]]*\]", "pii_fields: none_on_screens", filled_profile_text(l2))
+        self.assertEqual(self._run(declared)[0], 0)
+        empty = re.sub(r"pii_fields: \[[^\]]*\]", "pii_fields: []", filled_profile_text(l2))
+        code, payload = self._run(empty)
+        self.assertEqual(code, 0, payload)
+        self.assertReason(payload["warnings"], "pii_fields")
+        self.assertEqual(self._run(re.sub(r"\n  pii_fields: [^\n]*", "", filled_profile_text()))[0], 0)  # L1
+
+    def test_language_without_bundled_labels_warns(self):
+        code, payload = self._run(filled_profile_text({"language: en ": "language: es "}))
+        self.assertEqual(code, 0, payload)
+        self.assertReason(payload["warnings"], "language: no bundled report labels for es")
+        code, payload = self._run(filled_profile_text({"language: en ": "language: pt-BR "}))
+        self.assertEqual((code, payload["warnings"]), (0, []))
+
+    def test_hints(self):
+        code, payload = run_gate(["--check-profile", str(SKILL / "templates" / "qa-profile.template.md")])
+        self.assertEqual(code, 3)
+        self.assertReason(payload["errors"], "tracker.mcp_server: unfilled placeholder <mcp-server-name> (required)")
+        self.assertReason(payload["errors"], "evidence.pii_fields.0: unfilled placeholder <css-selector> (required at L2+")
+        code, payload = self._run(filled_profile_text({"language: en ": "language: Portuguese "}))
+        self.assertEqual(code, 3, payload)
+        self.assertReason(payload["errors"], "(hint: use a BCP 47 tag such as pt-BR or en)")
+
+
+class PlanCardFieldTests(ReasonAssertions):
+    """entry / steps / expect required only for runs created by 0.7.0+ (run.json skill_version)."""
+
+    def _run(self, plan: str, skill_version: str | None) -> tuple[int, dict]:
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = write_plan_run(Path(tmp) / "run", ACCEPTANCE_YML, plan)
+            if skill_version:
+                (run_dir / "run.json").write_text(json.dumps({"skill_version": skill_version}), encoding="utf-8")
+            return run_gate(["--check-plan", str(run_dir)])
+
+    def test_required_for_new_runs_only(self):
+        self.assertEqual(self._run(PLAN_YML, None)[0], 0)
+        self.assertEqual(self._run(PLAN_YML, "0.6.0")[0], 0)
+        code, payload = self._run(PLAN_YML, "0.7.0")
+        self.assertEqual(code, 2, payload)
+        self.assertReason(payload["errors"], "plan.yml /scenarios/0: S-1 missing 'entry'")
+        filled = PLAN_YML.replace('    covers:', '    entry: "Records screen"\n    steps: ["open", "save"]\n'
+                                                '    expect: "record listed"\n    covers:')
+        code, payload = self._run(filled, "0.7.0")
+        self.assertEqual(code, 0, payload)
+
+
+class SkillSyncTests(unittest.TestCase):
+    def test_skill_version_matches_frontmatter(self):
+        from qa_common import SKILL_VERSION
+
+        text = (SKILL / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn(f'  version: "{SKILL_VERSION}"', text)
+        self.assertIn(f"## Implementation status (v{SKILL_VERSION})", text)
+
+    def test_no_planning_ids_in_skill_files(self):
+        """Decision ids of planning docs (ADR-n, Dn, Dn.m, Pn) mean nothing to a reader of the installed skill."""
+        pattern = re.compile(r"\b(?:ADR-\d+|D\d{1,2}(?:\.\d+)?|P\d{1,2})\b")
+        hits = [f"{path.relative_to(SKILL)}:{number}"
+                for path in sorted(SKILL.rglob("*")) if path.is_file() and path.suffix in (".md", ".py", ".json")
+                for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
+                if pattern.search(line)]
+        self.assertEqual(hits, [])

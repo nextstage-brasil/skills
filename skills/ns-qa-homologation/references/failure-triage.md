@@ -1,6 +1,6 @@
 # Failure triage, checkpoint, stall
 
-Every failed run classified **before** any retry (ADR-11). Objective signals first; agent judgment only for residue, recorded on the run. Engine: `scripts/qa_triage_rules.py`; decision: `python3 scripts/qa_triage.py --ledger <run_dir>/qa-ledger.json --scenario S-<n>` (writes nothing; exit 0 decision, 2 history breaks protocol → fix history or stall, 3 bad input). `--check-ledger` replays every history: recorded `status`/`triage` must match.
+Every failed run classified **before** any retry. Objective signals first; agent judgment only for residue, recorded on the run. Engine: `scripts/qa_triage_rules.py`; decision: `python3 scripts/qa_triage.py --ledger <run_dir>/qa-ledger.json --scenario S-<n>` (writes nothing; exit 0 decision, 2 history breaks protocol → fix history or stall, 3 bad input). `--check-ledger` replays every history: recorded `status`/`triage` must match.
 
 ## Run record (ledger `history[]`)
 
@@ -39,7 +39,7 @@ Pass after recovery → `pass`, triage = last failure class. Unchanged re-run af
 - **Interrupted** (stop at checkpoint/stall mid-retry): scenario `blocked` + `blocked_reason`; triage = replay class. Never `pass`.
 - Run-level counters: `environment.resets` (ledger) = `env.json` `attempts.env_reset`.
 
-## Checkpoint (D48)
+## Checkpoint
 
 Window = `execution.budget.checkpoint_min` from Q0 pass, then from each "continue".
 
@@ -53,7 +53,7 @@ Window = `execution.budget.checkpoint_min` from Q0 pass, then from each "continu
 
 `--check-run`: k-th checkpoint ↔ k-th checkpoint pause (pending = open; decision = answer); answers per reason: checkpoint/stall `continue|stop`, below_min_score `continue|stop|publish_anyway` (`publish_anyway` L2+ only; `homologation-judge.md`), preview_approval `approve|adjust|do_not_publish` (`publication.md`). Cleanup planner rejects `success` after any `stop` / `do_not_publish`.
 
-## Stall (D49) — any time
+## Stall — any time
 
 Stop + ask when:
 

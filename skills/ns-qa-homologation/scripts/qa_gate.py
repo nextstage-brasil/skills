@@ -37,6 +37,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from qa_artifacts import (  # noqa: E402
     ACCEPTANCE_FILE,
+    CARD_FIELDS_SINCE,
     PLAN_FILE,
     RUN_FILE,
     VERDICT_FILE,
@@ -44,9 +45,11 @@ from qa_artifacts import (  # noqa: E402
     read_json,
     read_yaml,
     require_profile_pin,
+    run_created_since,
 )
 from qa_common import InvalidInput, Rejected, write_json_atomic  # noqa: E402
 from qa_env_rules import check_env_output  # noqa: E402
+from qa_output import Output, add_verbose  # noqa: E402
 from qa_plan_rules import check_plan  # noqa: E402
 from qa_policy import load_policy  # noqa: E402
 from qa_profile_rules import check_profile  # noqa: E402
@@ -63,12 +66,8 @@ TEMPLATES = Path(__file__).resolve().parent.parent / "templates"
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str):
-        _emit({"mode": None, "ok": False, "errors": [f"usage: {message}"]})
+        Output(None).emit({"ok": False, "errors": [f"usage: {message}"]})
         sys.exit(EXIT_INVALID)
-
-
-def _emit(payload: dict) -> None:
-    print(json.dumps(payload, indent=2))
 
 
 def _run_profile(args: argparse.Namespace) -> tuple[int, dict]:
@@ -90,6 +89,7 @@ def _run_plan(args: argparse.Namespace) -> tuple[int, dict]:
         read_yaml(run_dir / PLAN_FILE),
         load_schema(TEMPLATES / "qa-acceptance.schema.json"),
         load_schema(TEMPLATES / "qa-plan.schema.json"),
+        require_card_fields=run_created_since(run_dir, CARD_FIELDS_SINCE),
     )
     return (EXIT_OK if not report.errors else EXIT_REJECTED), report.as_dict()
 
@@ -157,6 +157,7 @@ _MODES = {
     "check_env": ("env", _run_env),
     "verdict": ("verdict", _run_verdict),
 }
+_ATTRIBUTE = {mode: attribute for attribute, (mode, _runner) in _MODES.items()}
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
@@ -173,7 +174,27 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--evidence-dir", metavar="RUN_DIR",
                         help="run dir that ledger evidence/JUnit paths are relative to (default: ledger dir)")
     parser.add_argument("--run-id", help="--check-env: expected run_id")
+    add_verbose(parser)
     return parser.parse_args(argv)
+
+
+# Compact success summary per mode (None = the whole result: small reports the next step reads).
+_SUMMARIES = {
+    "profile": ("autonomy_declared", "autonomy_effective", "autonomy_caps", "inferred", "warnings",
+                "profile_sha256", "skill_version"),
+    "verdict": ("verdict", "label_key", "confidence"),
+}
+
+
+def _output(args: argparse.Namespace, mode: str, payload: dict) -> Output:
+    path = Path(getattr(args, _ATTRIBUTE[mode]))
+    run_dir = Path(args.evidence_dir) if args.evidence_dir else (path if path.is_dir() else path.resolve().parent)
+    output = Output(mode, verbose=args.verbose, errors_dir=run_dir if mode in ("plan", "ledger", "verdict") else None)
+    if mode in _SUMMARIES:
+        output.summary = {key: payload[key] for key in _SUMMARIES[mode] if key in payload}
+    if payload.get("verdict_file"):
+        output.wrote = [payload["verdict_file"]]
+    return output
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -188,7 +209,7 @@ def main(argv: list[str] | None = None) -> int:
         code, payload = EXIT_REJECTED, {"ok": False, "errors": exc.errors}
     except SchemaLiteError as exc:
         code, payload = EXIT_INVALID, {"ok": False, "errors": [f"bundled schema unsupported: {exc}"]}
-    _emit({"mode": mode, **payload})
+    _output(args, mode, payload).emit(payload)
     return code
 
 

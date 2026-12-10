@@ -1,6 +1,6 @@
 # Browser tools (capability detection)
 
-Browser lane needs capabilities, not one fixed tool (ADR-07). Pick tool by profile `execution.browser_tool_preference`; probe; record tool + missing capabilities in ledger. Never invent a result a tool cannot capture.
+Browser lane needs capabilities, not one fixed tool. Pick tool by profile `execution.browser_tool_preference`; probe; record tool + missing capabilities in ledger. Never invent a result a tool cannot capture.
 
 ## Capabilities
 

@@ -44,6 +44,7 @@ from qa_artifacts import (  # noqa: E402
     require_profile_pin,
 )
 from qa_common import InvalidInput, Rejected, canonical_sha256, write_json_atomic  # noqa: E402
+from qa_output import Output, add_verbose  # noqa: E402
 from qa_judge_rules import LOOP_ENDED, LOOP_PASSED, AdherenceMissing, judge  # noqa: E402
 from qa_policy import load_policy  # noqa: E402
 from qa_run_rules import check_run  # noqa: E402
@@ -169,12 +170,8 @@ def run(args: argparse.Namespace) -> dict:
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str):
-        _emit({"ok": False, "errors": [f"usage: {message}"]})
+        Output("judge").emit({"ok": False, "errors": [f"usage: {message}"]})
         sys.exit(EXIT_INVALID)
-
-
-def _emit(payload: dict) -> None:
-    print(json.dumps({"mode": "judge", **payload}, indent=2))
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
@@ -185,6 +182,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--record-round", action="store_true", help="append the complement round just run")
     parser.add_argument("--added", action="append", default=[], metavar="ITEM",
                         help="--record-round: gap item added (default: new scenario ids)")
+    add_verbose(parser)
     args = parser.parse_args(argv)
     if args.added and not args.record_round:
         parser.error("--added needs --record-round")
@@ -195,22 +193,27 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv if argv is not None else sys.argv[1:])
+    run_dir = Path(args.run_dir)
+    output = Output("judge", verbose=args.verbose, errors_dir=run_dir)
     try:
         judgment = run(args)
     except InvalidInput as exc:
-        _emit({"ok": False, "errors": exc.errors})
-        return EXIT_INVALID
+        code, payload = EXIT_INVALID, {"ok": False, "errors": exc.errors}
     except SchemaLiteError as exc:
-        _emit({"ok": False, "errors": [f"bundled schema unsupported: {exc}"]})
-        return EXIT_INVALID
+        code, payload = EXIT_INVALID, {"ok": False, "errors": [f"bundled schema unsupported: {exc}"]}
     except Rejected as exc:
-        _emit({"ok": False, "errors": exc.errors})
-        return EXIT_REJECTED
+        code, payload = EXIT_REJECTED, {"ok": False, "errors": exc.errors}
     except OSError as exc:
-        _emit({"ok": False, "errors": [f"write failed: {exc.strerror or exc}"]})
-        return EXIT_INVALID
-    _emit({"ok": True, "errors": [], "judgment_file": str(Path(args.run_dir) / JUDGMENT_FILE), **judgment})
-    return EXIT_OK
+        code, payload = EXIT_INVALID, {"ok": False, "errors": [f"write failed: {exc.strerror or exc}"]}
+    else:
+        code = EXIT_OK
+        payload = {"ok": True, "errors": [], "judgment_file": str(run_dir / JUDGMENT_FILE), **judgment}
+        output.wrote = [str(run_dir / JUDGMENT_FILE)] + ([str(run_dir / LEDGER_FILE)] if args.record_round else [])
+        output.summary = {"score": judgment["score"], "min_score": judgment["min_score"],
+                          "loop": judgment["loop"], "actionable_gaps": judgment["actionable_gaps"],
+                          "rounds": judgment["rounds"]}
+    output.emit(payload)
+    return code
 
 
 if __name__ == "__main__":

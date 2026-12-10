@@ -25,7 +25,7 @@ from qa_common import (
     find_duplicates,
     load_json,
 )
-from qa_junit_rules import load_junit, map_cases, scenario_outcome
+from qa_junit_rules import ScenarioResult, load_junit, map_cases, scenario_result
 from qa_schema_lite import SchemaLite
 from qa_triage_rules import PRODUCT_MIN_REPRODUCTIONS, STOP_RUN, Decision, TriageError, replay
 
@@ -65,6 +65,7 @@ class _LedgerContext:
     ledger: dict
     run_dir: Path
     plan: dict | None
+    require_failure: bool = False  # run created by 0.7.0+: every failed run states what was observed
 
     @property
     def criteria_ids(self) -> list[str]:
@@ -89,19 +90,19 @@ class _LedgerContext:
         return results
 
     @cached_property
-    def junit_outcomes(self) -> dict[str, dict[str, str] | str]:
-        """Per cited JUnit source: {scenario id: outcome in that file}, or why it cannot be read."""
+    def junit_results(self) -> dict[str, dict[str, ScenarioResult] | str]:
+        """Per cited JUnit source: {scenario id: what that file says}, or why it cannot be read."""
         sources = {
             attempt["source"] for scenario in self.scenarios for attempt in scenario["history"] if "source" in attempt
         }
-        results: dict[str, dict[str, str] | str] = {}
+        results: dict[str, dict[str, ScenarioResult] | str] = {}
         for source in sorted(sources):
             try:
                 per_scenario, _unmapped = map_cases(load_junit(self.run_dir, source), self.scenarios)
             except (Rejected, InvalidInput) as exc:
                 results[source] = "; ".join(exc.errors)
                 continue
-            results[source] = {key: scenario_outcome(cases) for key, cases in per_scenario.items()}
+            results[source] = {key: scenario_result(cases) for key, cases in per_scenario.items()}
         return results
 
 
@@ -212,14 +213,25 @@ def _source_problem(ctx: _LedgerContext, scenario: dict, attempt: dict, cited: s
         return f"source {source}: browser lane runs cite no junit"
     if source not in cited:
         return f"source {source} is not a junit evidence of this scenario"
-    outcomes = ctx.junit_outcomes[source]
-    if isinstance(outcomes, str):
-        return f"source {source} unreadable: {outcomes}"
-    observed = outcomes.get(scenario["id"])
+    results = ctx.junit_results[source]
+    if isinstance(results, str):
+        return f"source {source} unreadable: {results}"
+    observed = results.get(scenario["id"])
     if observed is None:
         return f"{source} has no testcase for {scenario['id']}"
-    if observed != attempt["outcome"]:
-        return f"outcome {attempt['outcome']} but {source} gives {observed} for {scenario['id']}"
+    if observed.outcome != attempt["outcome"]:
+        return f"outcome {attempt['outcome']} but {source} gives {observed.outcome} for {scenario['id']}"
+    for key, expected in (("failure", observed.failure), ("spec", observed.spec)):
+        if key in attempt and attempt[key] != expected:
+            return f"{key} differs from {source} (re-merge with junit_to_ledger.py; never hand-edit it)"
+    return None
+
+
+def _failure_problem(ctx: _LedgerContext, attempt: dict) -> str | None:
+    if attempt["outcome"] != "fail" and "failure" in attempt:
+        return "failure on a passed run"
+    if ctx.require_failure and attempt["outcome"] == "fail" and "failure" not in attempt:
+        return "failed run without failure (what was observed: JUnit message or browser observation)"
     return None
 
 
@@ -232,7 +244,7 @@ def _junit_sources(ctx: _LedgerContext, scenario: dict) -> list[str]:
     problems.extend(
         f"history run {index + 1}: {problem}"
         for index, attempt in enumerate(scenario["history"])
-        for problem in [_source_problem(ctx, scenario, attempt, cited)]
+        for problem in (_source_problem(ctx, scenario, attempt, cited), _failure_problem(ctx, attempt))
         if problem
     )
     return problems
@@ -433,12 +445,14 @@ def load_valid_ledger(path: Path, schema: SchemaLite) -> dict:
     return ledger
 
 
-def check_ledger(ledger: object, run_dir: Path, schema: SchemaLite, plan: dict | None = None) -> LedgerReport:
-    """Evidence/JUnit paths are relative to run_dir. plan = schema-valid plan.yml of the run, when present."""
+def check_ledger(ledger: object, run_dir: Path, schema: SchemaLite, plan: dict | None = None,
+                 require_failure: bool = False) -> LedgerReport:
+    """Evidence/JUnit paths are relative to run_dir. plan = schema-valid plan.yml of the run, when present.
+    require_failure = run created by 0.7.0+ (failed runs must carry `failure`)."""
     report = LedgerReport(errors=schema.validate(ledger))
     if report.errors:
         return report
-    ctx = _LedgerContext(ledger=ledger, run_dir=run_dir, plan=plan)
+    ctx = _LedgerContext(ledger=ledger, run_dir=run_dir, plan=plan, require_failure=require_failure)
     report.plan_checked = plan is not None
     for check in _CROSS_CHECKS:
         report.errors.extend(check(ctx))

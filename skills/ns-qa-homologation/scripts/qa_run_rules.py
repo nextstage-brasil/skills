@@ -23,6 +23,7 @@ _ANSWERS_BY_REASON = {
 }
 _PUBLISHING_LEVELS = ("L2", "L3")
 _OFFLINE = "offline"
+_WITHHELD = "withheld"
 _NO_UPLOAD = "none"
 _KINDS_BY_VIA = {
     "agent": frozenset({"worktree", "evidence_dir"}),
@@ -144,7 +145,7 @@ def _repo_root_kind(run: dict) -> list[str]:
 
 
 def _publish_anyway_level(run: dict) -> list[str]:
-    """D50 at L1: the below-min pause only resumes (continue) or ends (stop); nothing to publish."""
+    """below_min_score pause at L1: only resumes (continue) or ends (stop); nothing to publish."""
     if run["level"]["effective"] in _PUBLISHING_LEVELS:
         return []
     return [
@@ -184,6 +185,9 @@ def _outcome_problems(publication: dict) -> list[str]:
     if (outcome["state"] == _OFFLINE) != (outcome["evidence_upload"] == _NO_UPLOAD):
         errors.append(f"/publication/outcome: state {outcome['state']} with evidence_upload "
                       f"{outcome['evidence_upload']} (offline <-> none)")
+    if (outcome["evidence_upload"] == _WITHHELD) != bool(outcome.get("withheld")):
+        errors.append(f"/publication/outcome: evidence_upload {outcome['evidence_upload']} with "
+                      f"{len(outcome.get('withheld', []))} withheld file(s) (withheld <-> non-empty withheld list)")
     return errors
 
 

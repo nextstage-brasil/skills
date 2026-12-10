@@ -1,6 +1,6 @@
 # Q10 Cleanup
 
-Remove what this run created, only on full success, only from `run.json.created_resources`. Planner `scripts/qa_cleanup_plan.py` = single authority (prints plan, executes nothing); agent executes. Effective L0 → planner returns `run_q10: false`, keeps all, no log line.
+Remove what this run created, only on full success, only from `run.json.created_resources`. Planner `scripts/qa_cleanup_plan.py` = single authority (writes `<run_dir>/cleanup-plan.json`, executes nothing); agent executes. Effective L0 → planner returns `run_q10: false`, keeps all, no log line.
 
 ## Registration (every phase)
 
@@ -16,7 +16,7 @@ Id rule (schemas + template): `^[A-Za-z0-9.][A-Za-z0-9._/:@+-]*$`, no `..` (no w
 
 ## Outcome
 
-**Full success** = every phase gate of the effective level passed, any verdict (Not homologated published correctly = success): L1 Q0–Q7b; L2 + Q9 (preview approved, comment published, every capture uploaded); L3 + Q8 (MR recorded, or `skipped` with the no-op reason `qa_automation.py plan` recorded).
+**Full success** = every phase gate of the effective level passed, any verdict (Not homologated published correctly = success): L1 Q0–Q7b; L2 + Q9 (preview approved, comment published, every publishable capture uploaded; withheld screenshots allowed); L3 + Q8 (MR recorded, or `skipped` with the no-op reason `qa_automation.py plan` recorded).
 
 | `--outcome` | Situation | Plan |
 | ----------- | --------- | ---- |
@@ -35,9 +35,11 @@ Planner rejects (exit 2): open pause unless `paused`; `paused` without one; `suc
 | Effective level | Env (`container`, `volume`, `database`) | `image` | `worktree` | `evidence_dir` |
 | --------------- | --------------------------------------- | ------- | ---------- | -------------- |
 | L2 / L3 | delete | delete | delete | delete |
-| L1 | delete | delete | delete | delete all except `report.md` + `qa-ledger.json` (`cleanup.keep_local_report_at_L1`, default `true`) |
+| L1 | delete | delete | delete | delete all except `report.md`, `qa-ledger.json`, `verdict.json`, `qa-judgment.json`, `evidence/`, `results/` (`cleanup.keep_local_report_at_L1`, default `true`; `results/` keeps `--check-ledger` hashes valid) |
 
 Category absent from `cleanup.on_full_success` → kept, reason logged.
+
+Withheld screenshots (`publication.outcome.withheld`: `pii_scrubbed: false`, never posted) = only copy → always in `keep_files`, every level.
 
 Agent worktree without `repo_root` → kept (reason logged): removal target unknown.
 
@@ -52,10 +54,10 @@ Anything not in `run.json` (shared/daily stack, base images, other runs' resourc
 3. Execute `steps` in `order` (containers → volumes/db → images → worktrees → evidence), one at a time. Run `argv` directly (no shell); `command` = same argv shell-quoted, for display:
    - `via: qa-env` → `<environment.script> down --run <id> --manifest <run.json> --resource <kind>:<id>`; validate with `--check-env`.
    - `worktree` (agent) → check `preconditions` first; `git -C <repo_root> worktree remove <id>`; **never** `--force`; dirty → failure.
-   - `evidence_dir` (`argv: null`) → file operation: `delete_except` keeps `keep_files`; `delete` removes whole dir.
+   - `evidence_dir` (`argv: null`, ordered last) → file operation: `delete_except` keeps `keep_files`; `delete` removes whole dir. L1: before it, `qa_report.py render --run-dir <run_dir> --profile <md> --cleanup-plan <run_dir>/cleanup-plan.json` → report §8 lists kept resources (`report-rendering.md`).
 4. **First failure → stop.** Keep everything not yet removed; no retry, no force.
 5. Append exactly one line to `log_path` (`log_line` with `{utc_timestamp}` and `{result}` filled: `ok` or `stopped at <kind>:<id>: <reason>`). Append-only; never deleted.
-6. Report removed / kept / stop reason. L1 local report path stays valid.
+6. Report removed / kept / stop reason. L1 local report path stays valid; withheld files listed with path.
 
 ## Leftovers
 

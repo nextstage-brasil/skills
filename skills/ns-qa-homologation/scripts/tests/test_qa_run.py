@@ -480,7 +480,8 @@ class CleanupPlanTests(ReasonAssertions):
         )
         evidence = plan["steps"][-1]
         self.assertEqual((evidence["action"], evidence["argv"], evidence["command"]), ("delete_except", None, None))
-        self.assertEqual(evidence["keep_files"], ["report.md", "qa-ledger.json"])
+        self.assertEqual(evidence["keep_files"], ["report.md", "qa-ledger.json", "verdict.json", "qa-judgment.json",
+                                                  "evidence/", "results/"])
         container = plan["steps"][0]
         manifest = container["argv"][5]
         self.assertTrue(manifest.endswith("run.json"), container)
@@ -861,7 +862,8 @@ class CleanupPlanTests(ReasonAssertions):
 
     def test_invalid_profile_exit_3(self):
         cases = {
-            "unknown cleanup key": ("  scope: run_owned_only\n", "  scope: run_owned_only\n  bogus: 1\n", "unknown key 'bogus'"),
+            "unknown cleanup key": ("  keep_local_report_at_L1: true\n", "  keep_local_report_at_L1: true\n  bogus: 1\n",
+                                    "unknown key 'bogus'"),
             "on_full_success scalar": (FULL_SUCCESS, "on_full_success: 5", "/cleanup/on_full_success: expected array"),
             "keep flag not bool": (
                 "keep_local_report_at_L1: true",

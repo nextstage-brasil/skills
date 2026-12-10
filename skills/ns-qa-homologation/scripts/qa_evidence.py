@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Evidence hygiene for ns-qa-homologation (ADR-19). Stdlib only.
+"""Evidence hygiene for ns-qa-homologation. Stdlib only.
 
 Commands:
   add     copy one capture into RUN_DIR/evidence/ as S-<n>-<seq>-<slug>.<ext>,
@@ -10,7 +10,9 @@ Commands:
 
 PII is masked in the DOM before capture using the profile's evidence.pii_fields
 selectors (no OCR): `add` sets pii_scrubbed true only when every configured
-selector is listed in --pii-masked; it never inspects pixels.
+selector is listed in --pii-masked, or when pii_fields is none_on_screens; with no
+selector declared ([] or absent) every screenshot is pii_scrubbed false (closed by
+default). It never inspects pixels.
 
 Usage:
   qa_evidence.py add --run-dir D --profile P --scenario S-<n> --kind K --file SRC --label TEXT
@@ -55,6 +57,8 @@ from qa_common import (  # noqa: E402
     write_text_atomic,
 )
 from qa_ledger_rules import load_valid_ledger  # noqa: E402
+from qa_output import Output, add_verbose  # noqa: E402
+from qa_policy import PiiPolicy  # noqa: E402
 from qa_profile_rules import load_valid_profile  # noqa: E402
 from qa_schema_lite import SchemaLiteError, load_schema  # noqa: E402
 
@@ -174,16 +178,13 @@ class _EvidencePolicy:
     """Profile `evidence` values the capture rules depend on (profile validated like Q0)."""
 
     capture: tuple[str, ...]
-    pii_fields: tuple[str, ...]
+    pii: PiiPolicy
 
     @classmethod
     def from_profile(cls, value: str) -> "_EvidencePolicy":
         profile = load_valid_profile(Path(value), Path.cwd(), load_schema(TEMPLATES / "qa-profile.schema.json"))
         evidence = profile["evidence"]
-        return cls(
-            capture=tuple(evidence.get("capture", _DEFAULT_CAPTURE)),
-            pii_fields=tuple(evidence.get("pii_fields", [])),
-        )
+        return cls(capture=tuple(evidence.get("capture", _DEFAULT_CAPTURE)), pii=PiiPolicy.from_evidence(evidence))
 
 
 def _read_source(value: str, kind: str) -> tuple[bytes, str]:
@@ -210,8 +211,7 @@ def _pii_state(kind: str, policy: _EvidencePolicy, masked: list[str]) -> tuple[b
         if masked:
             raise InvalidInput("--pii-masked applies to screenshots only (DOM masking before capture)")
         return None, []
-    unmasked = [selector for selector in policy.pii_fields if selector not in masked]
-    return not unmasked, unmasked
+    return policy.pii.state(masked)
 
 
 def _store(run_dir: _RunDir, scenario_id: str, slug: str, extension: str, kind: str, data: bytes) -> str:
@@ -247,7 +247,8 @@ def _command_add(args: argparse.Namespace) -> dict:
     if scenario is not None:
         scenario["evidence"].append(entry)
         ledger.save()
-    return {"command": "add", **entry, "pii_unmasked": unmasked, "ledger_updated": scenario is not None}
+    return {"command": "add", **entry, "pii_unmasked": unmasked, "pii_declared": policy.pii.declared,
+            "ledger_updated": scenario is not None}
 
 
 def _scan_evidence_dir(run_dir: _RunDir) -> tuple[set[str], list[str]]:
@@ -351,12 +352,8 @@ def _command_index(args: argparse.Namespace) -> dict:
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str):
-        _emit({"ok": False, "errors": [f"usage: {message}"]})
+        Output("evidence").emit({"ok": False, "errors": [f"usage: {message}"]})
         sys.exit(EXIT_INVALID)
-
-
-def _emit(payload: dict) -> None:
-    print(json.dumps({"mode": "evidence", **payload}, indent=2))
 
 
 def _parse_args(argv: list[str]) -> argparse.Namespace:
@@ -372,11 +369,13 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     add.add_argument("--pii-masked", action="append", default=[], metavar="SELECTOR",
                      help="profile evidence.pii_fields selector masked in the DOM before capture (repeat)")
     add.add_argument("--ledger", metavar="QA_LEDGER_JSON", help="append the entry to this scenario's evidence")
+    add_verbose(add)
     checks = (("verify", "check evidence/ against the ledger"), ("index", "verify, then write evidence/index.md"))
     for name, help_text in checks:
         sub = commands.add_parser(name, help=help_text)
         sub.add_argument("--run-dir", required=True)
         sub.add_argument("--ledger", required=True, metavar="QA_LEDGER_JSON")
+        add_verbose(sub)
     return parser.parse_args(argv)
 
 
@@ -385,6 +384,7 @@ _COMMANDS = {"add": _command_add, "verify": _command_verify, "index": _command_i
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv if argv is not None else sys.argv[1:])
+    output = Output("evidence", verbose=args.verbose, errors_dir=Path(args.run_dir))
     try:
         payload, code = {"ok": True, "errors": [], **_COMMANDS[args.command](args)}, EXIT_OK
     except Rejected as exc:
@@ -393,7 +393,10 @@ def main(argv: list[str] | None = None) -> int:
         payload, code = {"ok": False, "errors": exc.errors}, EXIT_INVALID
     except SchemaLiteError as exc:
         payload, code = {"ok": False, "errors": [f"bundled schema unsupported: {exc}"]}, EXIT_INVALID
-    _emit(payload)
+    output.wrote = [str(Path(args.run_dir) / payload[key]) for key in ("path",) if payload.get("ok") and key in payload]
+    if payload.get("ledger_updated"):
+        output.wrote.append(args.ledger)
+    output.emit(payload)
     return code
 
 

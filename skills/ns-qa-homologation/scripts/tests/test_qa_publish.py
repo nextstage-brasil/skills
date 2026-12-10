@@ -27,14 +27,14 @@ from qa_fixtures import (
     write_ledger,
     write_publishable_run,
 )
-from qa_publish_rules import (  # noqa: E402  (qa_fixtures puts scripts/ on sys.path)
+from qa_i18n import Labels  # noqa: E402  (qa_fixtures puts scripts/ on sys.path)
+from qa_summary import Summary  # noqa: E402
+from qa_publish_rules import (  # noqa: E402
     PreviewFormatError,
     PublicationPlan,
     StatusChange,
-    Summary,
     Target,
     MAX_COMMENT_CHARS,
-    marker,
     comment_bodies,
     split_comment_text,
     marker,
@@ -113,10 +113,13 @@ class PublishFlowTests(unittest.TestCase):
         comment = payload["comments"][0]
         self.assertEqual(comment["marker"], f"<!-- ns-qa:run={RUN_ID};kind=qa -->")
         report = (self.run_dir / "report.md").read_text(encoding="utf-8")
-        summary = ("**Verdict:** `homologated` · **Confidence:** 100%\n"
-                   "**Homologation score:** 10/10 (minimum 8.5) · loop `passed` · rounds 0\n"
-                   "**Reasons:** every criterion pass with machine evidence; no finding; no cap")
+        summary = ("**Homologated** — every acceptance criterion was proven in the test environment\n\n"
+                   "**Confidence:** 100% — how strongly the test results support this outcome\n\n"
+                   "**Test completeness:** 10/10 (minimum 8.5) — how well this delivery was tested, not the product "
+                   "quality\n\n"
+                   "**Judge loop:** reached the minimum · complement rounds: 0")
         self.assertEqual(comment["body"], f"{comment['marker']}\n\n{summary}\n\n{report}")
+        self.assertIs(payload["internal"], True)
         preview_text = (self.run_dir / "preview.md").read_text(encoding="utf-8")
         for row in ("| Verdict | `homologated` |", "| Confidence | 100% |",
                     "| Homologation score | 10/10 (minimum 8.5; loop `passed`; rounds 0) |", "| Not uploaded | none |"):
@@ -138,6 +141,19 @@ class PublishFlowTests(unittest.TestCase):
                                        "--profile", str(self.profile)], cwd=self.root)
         self.assertEqual(code, 0, plan)
         self.assertEqual(plan["steps"][-1]["action"], "delete")
+
+    def test_public_visibility_and_secret_scan(self):
+        self._setup(profile_replacements={"comment_visibility: internal": "comment_visibility: public"})
+        report = self.run_dir / "report.md"
+        clean = report.read_text(encoding="utf-8")
+        report.write_text(clean + "\nsee password=hunter22\n", encoding="utf-8")
+        result = self._publish("preview")
+        self._refused(result, "comment 1 line ")
+        self.assertNotIn("hunter22", json.dumps(result[1]))
+        report.write_text(clean, encoding="utf-8")
+        self._approve()
+        self.assertIn("| Visibility | `public` |", (self.run_dir / "preview.md").read_text(encoding="utf-8"))
+        self.assertIs(self._ok("payload")["internal"], False)
 
     def test_level_and_gate_refusals(self):
         self._setup(run_mutate=lambda run: run["level"].update(declared="L1", effective="L1"))
@@ -173,7 +189,7 @@ class PublishFlowTests(unittest.TestCase):
         judgment = _read(self.run_dir / "qa-judgment.json")
         self.assertEqual((judgment["score"], judgment["loop"]["state"]), (8.43, "ended_below_min"))
         self._refused(self._publish("preview"), "score 8.43 < judge.min_score 8.5: publication needs the human answer "
-                                                "publish_anyway on a below_min_score pause (D50)")
+                                                "publish_anyway on a below_min_score pause")
         run = self._run()
         run["pauses"].append({"at": "2026-11-24T15:00Z", "phase": "Q7b", "reason": "below_min_score",
                               "resolved_at": "2026-11-24T15:10Z", "answer": "stop"})
@@ -484,10 +500,22 @@ class PublishFlowTests(unittest.TestCase):
         self._setup(ledger_mutate=unmasked)
         self._approve()
         text = (self.run_dir / "preview.md").read_text(encoding="utf-8")
-        self.assertIn("Not publishable (PII not masked; kept locally): `evidence/S-1-01-saved.png`, "
+        withheld = ["evidence/S-1-01-saved.png", "evidence/S-2-01-error.png"]
+        self.assertIn("Withheld (personal data not masked; kept locally, cleanup keeps them): `evidence/S-1-01-saved.png`, "
                       "`evidence/S-2-01-error.png`", text)
+        self.assertIn("**Screenshots withheld (2):** personal data not masked", text)
         self.assertEqual(self._ok("payload")["comments"][0]["attachments"], [])
-        self.assertEqual(self._ok("record", "--state", "published")["evidence_upload"], "not_needed")
+        self.assertEqual(self._ok("record", "--state", "published")["evidence_upload"], "withheld")
+        run = self._run()
+        self.assertEqual(run["publication"]["outcome"]["withheld"], withheld)
+        run["phases"].append({"phase": "Q9", "state": "passed", "updated_at": "2026-11-24T15:00Z"})
+        run["phase"] = "Q9"
+        self._save_run(run)
+        code, plan = run_cleanup_plan(["--run", str(self.run_dir / "run.json"), "--outcome", "success",
+                                       "--profile", str(self.profile)], cwd=self.root)
+        self.assertEqual(code, 0, plan)
+        evidence = next(step for step in plan["steps"] if step["kind"] == "evidence_dir")
+        self.assertEqual((evidence["action"], evidence["keep_files"]), ("delete_except", withheld))
 
     def test_batches_and_part_markers(self):
         self._setup(profile_replacements={"attachments: { max_per_comment: 10 }": "attachments: { max_per_comment: 1 }"})
@@ -567,15 +595,23 @@ class PreviewFormatTests(unittest.TestCase):
         return PublicationPlan(run_id=RUN_ID, target=Target("g/qa#7", "qa"),
                                status=StatusChange(None, None, "verdict blocked: QA issue stays in qa_running"),
                                evidence_folder="docs/qa/x/evidence", summary=summary,
-                               bodies=comment_bodies(RUN_ID, "qa", report, parts, summary.lines()))
+                               bodies=comment_bodies(RUN_ID, "qa", report, parts, summary.lines(Labels("en"))))
 
     def test_summary_lines(self):
-        self.assertEqual(Summary("blocked", 40, 8.125, 8.5, "ended_below_min", 2, ("env down",)).lines(), [
-            "**Verdict:** `blocked` · **Confidence:** 40%",
-            "**Homologation score:** 8.125/10 (minimum 8.5) · loop `ended_below_min` · rounds 2",
-            "**Reasons:** env down",
-            "**Below the minimum score:** published on explicit human decision (`publish_anyway`)",
+        """Plain language, labels instead of raw enum values; reasons live in report §7, not here."""
+        summary = Summary("blocked", 40, 8.125, 8.5, "ended_below_min", 2)
+        self.assertEqual(summary.lines(Labels("en")), [
+            "**Blocked** — the test run could not reach a conclusion about the delivery (environment or input "
+            "problem)",
+            "**Confidence:** 40% — how strongly the test results support this outcome",
+            "**Test completeness:** 8.125/10 (minimum 8.5) — how well this delivery was tested, not the product "
+            "quality",
+            "**Judge loop:** ended below the minimum · complement rounds: 2",
+            "**Below the minimum score:** published on explicit human decision",
         ])
+        self.assertEqual(summary.lines(Labels("pt-BR"))[2],
+                         "**Completude dos testes:** 8,125/10 (mínimo 8,5) — quão bem esta entrega foi testada, "
+                         "não a qualidade do produto")
 
     def test_round_trip_with_hostile_report(self):
         report = ("| Target issue | `x#1` (`dev`) |\n| Status | `k` → `v` |\n~~~~~~\n## Comment 2/2\n"
@@ -677,10 +713,10 @@ class RunPublicationRuleTests(unittest.TestCase):
 
 
 class PublicationSyncTests(unittest.TestCase):
-    def test_verdict_labels_from_report_template(self):
-        from qa_artifacts import REPORT_TEMPLATE, verdict_labels
+    def test_verdict_labels_from_i18n_table(self):
+        from qa_verdict_rules import VERDICTS
 
-        self.assertEqual(verdict_labels(REPORT_TEMPLATE.read_text(encoding="utf-8")), {
+        self.assertEqual(Labels("en").verdict_labels(VERDICTS), {
             "homologated": "Homologated", "with_reservations": "Homologated with reservations",
             "not_homologated": "Not homologated", "blocked": "Blocked"})
 

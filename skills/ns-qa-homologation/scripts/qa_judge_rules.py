@@ -166,9 +166,10 @@ def _per_scenario(facts: _Facts, dimension: str, score) -> _Dimension:
 
 
 def _evidence_score(facts: _Facts, scenario: dict) -> tuple[float, list[Gap]]:
+    declared = facts.policy.pii.declared  # undeclared pii_fields: a re-capture cannot make it publishable
+    reason = "re-capture with every pii_fields selector" if declared else "evidence.pii_fields not declared: withheld"
     gaps = [
-        Gap("evidence", scenario["id"], f"{entry['path']} not PII-masked: re-capture with every pii_fields selector",
-            True)
+        Gap("evidence", scenario["id"], f"{entry['path']} not PII-masked: {reason}", declared)
         for entry in scenario["evidence"]
         if entry["kind"] == "screenshot" and entry["pii_scrubbed"] is False
     ]
@@ -211,7 +212,7 @@ def _dimensions(facts: _Facts) -> dict[str, _Dimension]:
 
 
 def loop_state(score: float, min_score: float, actionable: int, rounds: list[dict]) -> dict:
-    """Completion loop (D45): passed, complement (plan actionable gaps), or ended below min (D50: ask human)."""
+    """Completion loop: passed, complement (plan actionable gaps), or ended below min (below_min_score pause)."""
     if score >= min_score:
         return {"state": LOOP_PASSED, "reason": f"score {score:g} >= judge.min_score {min_score:g}"}
     if not actionable:

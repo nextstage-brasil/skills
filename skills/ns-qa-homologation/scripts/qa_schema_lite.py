@@ -19,6 +19,7 @@ _ASSERTIONS = {
     "enum",
     "pattern",
     "minLength",
+    "maxLength",
     "minimum",
     "maximum",
     "minItems",
@@ -120,6 +121,8 @@ class SchemaLite:
     def _check_string(self, schema: dict, value: str, where: str, errors: list[str]) -> None:
         if len(value) < schema.get("minLength", 0):
             errors.append(f"{where}: shorter than {schema['minLength']}")
+        if "maxLength" in schema and len(value) > schema["maxLength"]:
+            errors.append(f"{where}: longer than {schema['maxLength']}")
         if "pattern" in schema and not re.search(schema["pattern"], value):
             errors.append(f"{where}: does not match {schema['pattern']}")
 

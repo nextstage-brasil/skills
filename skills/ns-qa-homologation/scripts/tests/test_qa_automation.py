@@ -592,7 +592,7 @@ class AutomationFlowTests(_AutomationRepo):
         self.refused("lint: config version must be 1", "record-review", "--verdict", "Rejected", "--score", "1", code=3)
 
     def test_worktree_lint_config_cannot_weaken_rules(self):
-        """P4: a config written in the agent-owned worktree never replaces the E2E repo's own rules."""
+        """A config written in the agent-owned worktree never replaces the E2E repo's own rules."""
         self.to_review()
         self.write_spec(SPEC_OK.replace("click()", "click({force: true})\n    cy.wait(500)\n    cy.get('.btn')"))
         self.ok("specs", "--spec", E2E_SPEC)
@@ -747,7 +747,7 @@ class AutomationInRepoTests(_AutomationRepo):
 
 
 class AutomationProbeTests(_AutomationRepo):
-    """Regression tests for adversarial probes P1-P5."""
+    """Regression tests for adversarial probes."""
 
     def test_p1_hand_written_skip_refused_by_publication_and_cleanup(self):
         self.edit_run(lambda run: run.__setitem__("automation", automation_skipped("lazy")))

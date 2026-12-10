@@ -42,7 +42,7 @@ Isolation `slot` only: env dedicated to this run. Shared env → MUST NOT seed o
 | `urls[]` | `{name, url}` from `up`/`info` (url: `[{name: app, url}]`) |
 | `commit`, `mr_commit`, `commit_verified` | Observed, expected, bool |
 | `health` | `ok` \| `failed` + `checks[]` (script + profile) |
-| `data[]` | `{entity, ref, data_source}` seeded |
+| `data[]` | `{entity, ref, data_source[, scenarios]}` seeded; `scenarios` (S-ids) = which failure cards show the ref (absent → every card) |
 | `attempts` | `{env_reset, reseed}` counters |
 
 Feeds ledger `environment {commit, url, health}`.

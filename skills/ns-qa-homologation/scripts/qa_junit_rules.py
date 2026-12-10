@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from qa_common import ID_DIGITS, JUNIT_PATH, InvalidInput, Rejected, canonical_sha256, id_key
+from qa_secrets import redact
 
 MAX_JUNIT_BYTES = 32 * 1024 * 1024
 MAX_SUITE_DEPTH = 256
@@ -25,6 +26,10 @@ _TAG = re.compile(rf"(?<![A-Za-z0-9_@-])@(AC|S)-({ID_DIGITS})(?![A-Za-z0-9_-])")
 _FORBIDDEN_DECLARATIONS = ("<!doctype", "<!entity")
 _SUITE_TAGS = ("testsuites", "testsuite")
 _FAILURE_TAGS = ("failure", "error")
+FAILURE_MAX_CHARS = 300
+NO_FAILURE_MESSAGE = "(no failure message in the runner report)"
+# Spec path recorded for the rerun command: relative, no `..` (ledger schema attempt.spec).
+SPEC_PATH = re.compile(r"^(?!.*\.\.)[A-Za-z0-9_@+][A-Za-z0-9._/@+-]*$")
 
 
 @dataclass(frozen=True)
@@ -33,6 +38,17 @@ class JunitCase:
     outcome: str  # pass | fail | skipped
     scenarios: tuple[str, ...]
     criteria: tuple[str, ...]
+    failure: str | None = None  # first message line of the first <failure>/<error> (secrets redacted)
+    spec: str | None = None  # `file` attribute of the test case or its nearest suite, when a safe relative path
+
+
+@dataclass(frozen=True)
+class ScenarioResult:
+    """What one JUnit report says about one scenario."""
+
+    outcome: str
+    failure: str | None
+    spec: str | None
 
 
 def resolve_junit(run_dir: Path, relative: str) -> Path:
@@ -102,11 +118,32 @@ def _outcome(case: ElementTree.Element) -> str:
     return "skipped" if case.find("skipped") is not None else "pass"
 
 
+def failure_line(text: str) -> str:
+    """First non-blank line, secrets/e-mails redacted, at most FAILURE_MAX_CHARS characters."""
+    line = next((item.strip() for item in text.splitlines() if item.strip()), "")
+    line = redact(" ".join(line.split())) or NO_FAILURE_MESSAGE
+    return line if len(line) <= FAILURE_MAX_CHARS else line[:FAILURE_MAX_CHARS - 1] + "…"
+
+
+def _failure(case: ElementTree.Element) -> str | None:
+    node = next((found for found in (case.find(tag) for tag in _FAILURE_TAGS) if found is not None), None)
+    if node is None:
+        return None
+    return failure_line(node.get("message") or node.text or "")
+
+
+def _spec(value: str | None) -> str | None:
+    if not value:
+        return None
+    value = value[2:] if value.startswith("./") else value
+    return value if SPEC_PATH.match(value) else None
+
+
 def _tags(text: str) -> frozenset[tuple[str, str]]:
     return frozenset(_TAG.findall(text))
 
 
-def _case(element: ElementTree.Element, suite_tags: frozenset[tuple[str, str]]) -> JunitCase:
+def _case(element: ElementTree.Element, suite_tags: frozenset[tuple[str, str]], suite_file: str | None) -> JunitCase:
     name, classname = element.get("name", ""), element.get("classname", "")
     tags = suite_tags | _tags(f"{classname} {name}")
     return JunitCase(
@@ -114,25 +151,29 @@ def _case(element: ElementTree.Element, suite_tags: frozenset[tuple[str, str]]) 
         outcome=_outcome(element),
         scenarios=tuple(sorted((f"S-{n}" for kind, n in tags if kind == "S"), key=id_key)),
         criteria=tuple(sorted((f"AC-{n}" for kind, n in tags if kind == "AC"), key=id_key)),
+        failure=_failure(element),
+        spec=_spec(element.get("file") or suite_file),
     )
 
 
 def _collect(root: ElementTree.Element, label: str) -> list[JunitCase]:
-    """Document-order walk without recursion; one merged tag set per suite level; depth capped."""
+    """Document-order walk without recursion; one merged tag set (+ nearest `file`) per suite level; depth capped."""
     found: list[JunitCase] = []
     is_suite = root.tag == "testsuite"
-    stack = [(iter(root), _tags(root.get("name", "")) if is_suite else frozenset(), int(is_suite))]
+    top_tags = _tags(root.get("name", "")) if is_suite else frozenset()
+    stack = [(iter(root), top_tags, root.get("file") if is_suite else None, int(is_suite))]
     while stack:
-        children, tags, depth = stack[-1]
+        children, tags, suite_file, depth = stack[-1]
         child = next(children, None)
         if child is None:
             stack.pop()
         elif child.tag == "testsuite":
             if depth + 1 > MAX_SUITE_DEPTH:  # depth = <testsuite> elements on the path (<testsuites> not counted)
                 raise Rejected(f"{label}: testsuite nesting deeper than {MAX_SUITE_DEPTH}")
-            stack.append((iter(child), tags | _tags(child.get("name", "")), depth + 1))
+            stack.append((iter(child), tags | _tags(child.get("name", "")), child.get("file") or suite_file,
+                          depth + 1))
         elif child.tag == "testcase":
-            found.append(_case(child, tags))
+            found.append(_case(child, tags, suite_file))
     return found
 
 
@@ -204,3 +245,11 @@ def scenario_outcome(cases: list[JunitCase]) -> str:
     if "fail" in outcomes:
         return "fail"
     return "skipped" if "skipped" in outcomes else "pass"
+
+
+def scenario_result(cases: list[JunitCase]) -> ScenarioResult:
+    """Outcome + failure line of the first failing case (fail only) + first spec path, in document order."""
+    outcome = scenario_outcome(cases)
+    failure = next((case.failure for case in cases if case.outcome == "fail"), None) if outcome == "fail" else None
+    spec = next((case.spec for case in cases if case.spec), None)
+    return ScenarioResult(outcome, failure, spec)

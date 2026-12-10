@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Generic E2E spec antipattern linter (Cypress + Playwright) for ns-qa-homologation Q8. Stdlib only.
 
-Review gate input (ADR-18): every finding blocks approval. Comments are ignored; string contents are
+Review gate input: every finding blocks approval. Comments are ignored; string contents are
 ignored except where a rule reads them (selector literals, the uncaught:exception event name).
 Spec-only rules (raw-selector, spec-intercept, cypress-env, focused-or-skipped) apply to spec files
 (*.cy.*, *.spec.*, *.test.*); support files, page objects and fixtures get the remaining rules.
@@ -31,6 +31,10 @@ MIN_PYTHON = (3, 9)
 if sys.version_info < MIN_PYTHON:
     print(json.dumps({"mode": "lint_e2e", "ok": False, "errors": ["python >= 3.9 required"]}))
     sys.exit(3)
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from qa_output import Output, add_verbose  # noqa: E402
 
 EXIT_OK = 0
 EXIT_FINDINGS = 2
@@ -263,12 +267,8 @@ def lint_files(root: Path, specs: list[str], config: LintConfig, forbid_spec_int
 
 class _Parser(argparse.ArgumentParser):
     def error(self, message: str):
-        _emit({"ok": False, "errors": [f"usage: {message}"]})
+        Output("lint_e2e").emit({"ok": False, "errors": [f"usage: {message}"]})
         sys.exit(EXIT_INVALID)
-
-
-def _emit(payload: dict) -> None:
-    print(json.dumps({"mode": "lint_e2e", **payload}, indent=2, ensure_ascii=False))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -277,14 +277,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config", metavar="JSON", help=f"default: DIR/{CONFIG_NAME} when present")
     parser.add_argument("--forbid-spec-intercepts", action="store_true")
     parser.add_argument("specs", nargs="+", metavar="SPEC")
+    add_verbose(parser)
     args = parser.parse_args(argv if argv is not None else sys.argv[1:])
     root = Path(args.root)
+    output = Output("lint_e2e", verbose=args.verbose)
     try:
         result = lint_files(root, args.specs, load_config(root, args.config), args.forbid_spec_intercepts)
     except LintInputError as exc:
-        _emit({"ok": False, "errors": [str(exc)]})
+        output.emit({"ok": False, "errors": [str(exc)]})
         return EXIT_INVALID
-    _emit(result)
+    output.emit(result)
     return EXIT_OK if result["ok"] else EXIT_FINDINGS
 
 

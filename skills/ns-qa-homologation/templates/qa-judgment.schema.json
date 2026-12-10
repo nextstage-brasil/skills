@@ -68,7 +68,7 @@
       "properties": {
         "state": {
           "enum": ["passed", "complement", "ended_below_min"],
-          "description": "passed: score >= min_score. complement: plan the actionable gaps only. ended_below_min: D50 pause (L2+), never publish without the human answer publish_anyway."
+          "description": "passed: score >= min_score. complement: plan the actionable gaps only. ended_below_min: below_min_score pause (L2+), never publish without the human answer publish_anyway."
         },
         "reason": { "type": "string", "minLength": 1 }
       }

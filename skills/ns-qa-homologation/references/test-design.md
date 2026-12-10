@@ -20,7 +20,7 @@ ACs + impact → risk-ordered scenarios. Output `<run_dir>/plan.yml` (shape: `..
 
 Type truly not applicable → `waivers: [{ac, type, reason}]` (`negative` / `business_rule` only). Waivers listed in report §5; judge counts a waived type as missing depth (not actionable, `homologation-judge.md`).
 
-Every AC ≥1 scenario. Every area ≥1 scenario. Unlimited scenario count (`budget.max_scenarios`).
+Every AC ≥1 scenario. Every area ≥1 scenario. Unlimited scenario count.
 
 ## Risk order
 
@@ -51,6 +51,8 @@ Record hits in `existing` as `"<spec path> (@AC-n)"` or `"<spec path> (route <pa
 
 `automate: true` → runner-lane scenario with no `existing` hit (input to Q8 at L3: `automation-handoff.md`).
 
+`entry`, `steps[]`, `expect` feed report §2 failure card (`report-rendering.md`): plain words a dev can repeat without opening the spec. Required when `run.json` `skill_version` ≥ 0.7.0 (`--check-plan` rejects absence); older runs optional.
+
 ## Shape
 
 ```yaml
@@ -60,6 +62,9 @@ areas:
 scenarios:
   - id: S-1
     title: "<what is verified>"
+    entry: "<screen or endpoint where it starts>"
+    steps: ["<action 1>", "<action 2>"]
+    expect: "<observable result>"
     covers: [AC-1]
     areas: [IA-1]
     type: positive

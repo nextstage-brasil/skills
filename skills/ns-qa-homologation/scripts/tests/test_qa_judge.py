@@ -35,7 +35,7 @@ from qa_judge_rules import (  # noqa: E402  (qa_fixtures puts scripts/ on sys.pa
     judge,
     loop_state,
 )
-from qa_policy import QaPolicy  # noqa: E402
+from qa_policy import PiiPolicy, QaPolicy  # noqa: E402
 from qa_schema_lite import load_schema  # noqa: E402
 
 JUDGMENT_SCHEMA = load_schema(SKILL / "templates" / "qa-judgment.schema.json")
@@ -169,12 +169,15 @@ class DimensionTests(unittest.TestCase):
                       evidence=[shot("S-3", True)]),
         ]
         ledger = _ledger([("AC-1", "low")], scenarios)
-        result = self._judge(ledger)
+        result = self._judge(ledger, policy=QaPolicy(pii=PiiPolicy(selectors=("#cpf",))))
         self.assertAlmostEqual(self._ratio(result, "evidence"), 1 / 3, places=4)
         self.assertEqual(_gaps(result, "evidence"), [
             ("S-1", "evidence/S-1-01-x.png not PII-masked: re-capture with every pii_fields selector", True),
             ("S-2", "browser tool tool-x lacks console", False),
         ])
+        undeclared = self._judge(ledger)  # no selector to re-capture with: withheld, not actionable
+        self.assertEqual(_gaps(undeclared, "evidence")[0],
+                         ("S-1", "evidence/S-1-01-x.png not PII-masked: evidence.pii_fields not declared: withheld", False))
         no_console = self._judge(ledger, policy=QaPolicy(capture=("screenshot", "network")))
         self.assertEqual([gap[0] for gap in _gaps(no_console, "evidence")], ["S-1"])
 
