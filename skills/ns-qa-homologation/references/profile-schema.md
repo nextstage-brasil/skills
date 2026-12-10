@@ -32,10 +32,11 @@ Stdlib parser (`scripts/qa_yaml_lite.py`); no PyYAML — same result on every ho
 | `inferred` in comment, not first word | inferred (fail closed) + warning |
 | Phase cap (`IMPLEMENTED_MAX_LEVEL` in `qa_profile_rules.py`) | `autonomy_effective` ≤ highest implemented level |
 | `environment.provider: none` | `autonomy_effective` = L0 |
+| `environment.provider: auto` | env cache missing / stale / unresolved → error; not validated → ≤ L1; existing `environment.script` file → error (`env-discovery.md`) |
 | `execution.e2e_git` names invalid (`profile-schema-execution.md`); L3 `e2e_root` not project-relative | error |
 | Unknown `browser_tool_preference` id | warning; skipped |
 
-Output JSON: `autonomy_declared`, `autonomy_effective`, `autonomy_caps` (reasons), `inferred`, `warnings`, `profile_sha256`, `skill_version` (Q0 writes it to `run.json`).
+Output JSON: `autonomy_declared`, `autonomy_effective`, `autonomy_caps` (reasons), `inferred`, `warnings`, `profile_sha256`, `env_cache_sha256` (`auto`), `skill_version` (Q0 writes them to `run.json`).
 
 ## Fields
 
@@ -95,11 +96,11 @@ Run proceeds past Q1 only when every **applicable** side is in its `*_running` s
 
 | Key | R | Type / values | Default | Rule |
 | --- | - | ------------- | ------- | ---- |
-| `provider` | R | `script`\|`url`\|`none` | — | `script` = run-owned env via qa-env. `url` = env provisioned outside agent, dedicated to run (preview/review env); seeding allowed; **not** run-owned → Q10 never touches it; leftovers → ledger `residual_state`. `none` → no execution (effective L0) |
+| `provider` | R | `script`\|`auto`\|`url`\|`none` | — | `script` = run-owned env via qa-env. `auto` = same, generic driver + local cache (`env-discovery.md`). `url` = env provisioned outside agent, dedicated to run (preview/review env); seeding allowed; **not** run-owned → Q10 never touches it; leftovers → ledger `residual_state`. `none` → no execution (effective L0) |
 | `script` | when `script` | path | — | qa-env script: `qa-env-contract.md`; scaffold `../templates/qa-env.template.sh` |
 | `url` | when `url` | URL | — | Dedicated run env (see `provider`) |
 | `version_url` | when `url` | URL | — | Returns deployed commit (bare SHA or JSON `commit`); compared with MR commit at Q5 |
-| `health_checks[]` | when `script`/`url` | `{kind: http, url, expect}` \| `{kind: login}` | — | All pass → env healthy. `{name}` in `url` = qa-env `urls` entry |
+| `health_checks[]` | when `script`/`auto`/`url` | `{kind: http, url, expect}` \| `{kind: login}` | — | All pass → env healthy. `{name}` in `url` = qa-env `urls` entry |
 | `timeouts.up` / `seed` / `reset` / `default` | — | int seconds ≥1 | `1800`, `600`, `600`, `120` | Per qa-env call; exceeded → ENV failure |
 
 ### `auth`

@@ -81,7 +81,7 @@
       "additionalProperties": false,
       "required": ["provider"],
       "properties": {
-        "provider": { "enum": ["script", "url", "none"] },
+        "provider": { "enum": ["script", "auto", "url", "none"], "description": "auto = generic driver scripts/qa_env_auto.py reading the local environment cache (references/env-discovery.md)" },
         "script": { "$ref": "#/$defs/text" },
         "url": { "$ref": "#/$defs/text" },
         "version_url": { "$ref": "#/$defs/text" },
@@ -122,6 +122,7 @@
       },
       "allOf": [
         { "if": { "properties": { "provider": { "const": "script" } } }, "then": { "required": ["script", "health_checks"] } },
+        { "if": { "properties": { "provider": { "const": "auto" } } }, "then": { "required": ["health_checks"] } },
         { "if": { "properties": { "provider": { "const": "url" } } }, "then": { "required": ["url", "version_url", "health_checks"] } }
       ]
     },
@@ -311,7 +312,7 @@
       }
     },
     {
-      "if": { "properties": { "environment": { "properties": { "provider": { "const": "script" } } } } },
+      "if": { "properties": { "environment": { "properties": { "provider": { "enum": ["script", "auto"] } } } } },
       "then": { "properties": { "data": { "properties": { "teardown": { "const": "discard_env" } } } } }
     },
     {

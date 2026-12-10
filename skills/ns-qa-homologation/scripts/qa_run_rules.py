@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from qa_automation_rules import run_automation_problems
-from qa_common import embeds_run_id, find_duplicates
+from qa_common import created_since, embeds_run_id, find_duplicates
 from qa_resume import run_problems as resume_problems
 from qa_schema_lite import SchemaLite
 
@@ -30,6 +30,9 @@ _PUBLISHING_LEVELS = ("L2", "L3")
 _OFFLINE = "offline"
 _WITHHELD = "withheld"
 _NO_UPLOAD = "none"
+RUN_OWNED_PROVIDERS = ("script", "auto")  # providers whose qa-env (own script or qa_env_auto.py) creates resources
+AUTO_PROVIDER = "auto"
+ENV_CACHE_SINCE = "0.11.0"  # provider auto runs pin env_cache_sha256 from this version
 _KINDS_BY_VIA = {
     "agent": frozenset({"worktree", "evidence_dir"}),
     "qa-env": frozenset({"container", "volume", "database", "image", "worktree"}),
@@ -75,11 +78,24 @@ def _via_matches_kind(run: dict) -> list[str]:
     for item in run["created_resources"]:
         if item["kind"] not in _KINDS_BY_VIA[item["via"]]:
             errors.append(f"{_resource_label(item)}: kind {item['kind']} cannot be created via {item['via']}")
-        if item["via"] == "qa-env" and run["environment"]["provider"] != "script":
+        if item["via"] == "qa-env" and run["environment"]["provider"] not in RUN_OWNED_PROVIDERS:
             errors.append(
                 f"{_resource_label(item)}: provider {run['environment']['provider']} has no qa-env script; "
                 "external environments are never run-owned"
             )
+    return errors
+
+
+def _env_cache_pin(run: dict) -> list[str]:
+    """provider auto pins the environment cache recipe at Q0 (like profile_sha256); other providers have none."""
+    auto = run["environment"]["provider"] == AUTO_PROVIDER
+    errors = []
+    if auto and "env_cache_sha256" not in run and created_since(run, ENV_CACHE_SINCE):
+        errors.append("/env_cache_sha256: required for provider auto (copy it from the --check-profile output)")
+    if not auto and "env_cache_sha256" in run:
+        errors.append("/env_cache_sha256: only provider auto pins an environment cache")
+    if not auto and "rediscover" in run["environment"]:
+        errors.append("/environment/rediscover: only provider auto rediscovers its environment recipe")
     return errors
 
 
@@ -216,6 +232,7 @@ _CHECKS: tuple[_Check, ...] = (
     _unique_resources,
     _run_owned_ids,
     _via_matches_kind,
+    _env_cache_pin,
     _level_order,
     _phase_consistency,
     _pause_consistency,

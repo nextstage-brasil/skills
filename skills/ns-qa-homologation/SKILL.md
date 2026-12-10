@@ -4,7 +4,7 @@ description: "(NS) Acceptance homologation (QA) of a delivered GitLab issue: pro
 license: Apache-2.0
 metadata:
   author: nextstage-brasil
-  version: "0.10.0"
+  version: "0.11.0"
 depends:
   - ns-harness
   - ns-e2e-tests
@@ -16,11 +16,11 @@ depends:
 
 Acceptance homologation of a **delivered** issue against the running system. Phases Q0–Q10, state on disk, project values only in QA profile. Evaluates product, not code: `ns-judge` proves diff vs ACs; this skill homologates behavior. Verdict scale (4 levels + confidence) + homologation score belong here only — `ns-judge` "no second rubric" rule stays inside `ns-judge`. Ledger consistency stays binary (`qa_gate.py` exit 0 or reject).
 
-## Implementation status (v0.10.0)
+## Implementation status (v0.11.0)
 
-Delivered: every phase Q0–Q10 at its level (L0 plan + local report; L1 status sync, env, execution, verdict, judge, cleanup; L2 publication; L3 automation), routing row 0 (keyword), `qa-agent` bridge, dev → QA handoff (`qa-handoff.md`).
+Delivered: every phase Q0–Q10 at its level (L0 plan + local report; L1 status sync, env, execution, verdict, judge, cleanup; L2 publication; L3 automation), routing row 0 (keyword), `qa-agent` bridge, dev → QA handoff (`qa-handoff.md`), `provider: auto` env discovery + local cache.
 
-**Caps:** `environment.provider: none` runs as **L0**; `# inferred` field → ≤ L1. `qa_gate.py --check-profile` returns `autonomy_effective` + `autonomy_caps`; report §1 states declared vs effective + reasons. Never run a phase outside the effective level.
+**Caps:** `environment.provider: none` runs as **L0**; `# inferred` field → ≤ L1; `provider: auto` cache not yet validated by a healthy run → ≤ L1 (`references/env-discovery.md`). `qa_gate.py --check-profile` returns `autonomy_effective` + `autonomy_caps`; report §1 states declared vs effective + reasons. Never run a phase outside the effective level.
 
 ## Routing
 
@@ -47,7 +47,7 @@ Explicit invocation only — no automatic URL routing. Entry = priority 0 keywor
 | L2 publish | yes | yes, after human approval | yes | no |
 | L3 autonomous | yes | yes, after human approval | yes | own branch, never merge |
 
-Effective level = min(profile `autonomy_level`, L1 if any `# inferred` field, L0 if `environment.provider: none`, highest implemented level). New profile starts L1; raising = human edit.
+Effective level = min(profile `autonomy_level`, L1 if any `# inferred` field or unvalidated `auto` env cache, L0 if `environment.provider: none`, highest implemented level). New profile starts L1; raising = human edit.
 
 ## Invariants (every level)
 
@@ -116,6 +116,7 @@ Phase references (intake, criteria, impact, plan, environment, lanes, triage, ve
 | `references/profile-schema.md`, `references/profile-schema-execution.md`, `references/profile-schema-policy.md` | Profile keys, YAML subset, gate extras, autonomy |
 | `references/failure-triage.md` | Any failed run; checkpoint; stall |
 | `references/entry-triggers.md` | Trigger phrases |
+| `references/env-discovery.md` | `provider: auto`: local env cache, discovery, invalidation, trust |
 | `templates/qa-profile.template.md`, `templates/qa-env.template.sh` | Profile / `qa-env` scaffolds |
 | `templates/*.schema.json` | Artifact contracts: read on schema error only |
 | `templates/qa-report-i18n.json` | Report + comment labels per language |

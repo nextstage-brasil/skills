@@ -4,7 +4,7 @@
 
 | File | Phase | Content |
 | ---- | ----- | ------- |
-| `run.json` | Q0 | Manifest `../templates/qa-run.schema.json`: `run_id`, `skill_version` (this skill's `metadata.version`), issues, level (declared/effective/caps), `profile_sha256`, provider, `phase` (last gate passed), `phases[]`, `mr` (Q1 pin), `created_resources[]` (registered at creation; worktree `repo_root`), `checkpoints[]`, `pauses[]`, `publication` (Q9 approvals + outcome), `superseded` |
+| `run.json` | Q0 | Manifest `../templates/qa-run.schema.json`: `run_id`, `skill_version` (this skill's `metadata.version`), issues, level (declared/effective/caps), `profile_sha256`, `env_cache_sha256` (`auto`: recipe pin), provider (+ `auto` `rediscover`), `phase` (last gate passed), `phases[]`, `mr` (Q1 pin), `created_resources[]` (registered at creation; worktree `repo_root`), `checkpoints[]`, `pauses[]`, `publication` (Q9 approvals + outcome), `superseded` |
 | `intake.md`, `issue-description.md`, `issue-lines.json` | Q1 | `intake.md` |
 | `acceptance.yml` | Q2 | `acceptance-criteria.md` |
 | `impact.md`, `diff-plan.json` | Q3 | `impact-mapping.md` |

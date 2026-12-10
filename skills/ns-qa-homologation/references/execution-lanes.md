@@ -22,7 +22,7 @@ Before first run: `python3 scripts/qa_run.py init-ledger --run-dir <run_dir> [--
 | `criteria[]` | `acceptance.yml` (`id`, `text`, `source`, `criticality`) |
 | `scenarios[]` | `plan.yml`, same order: `status: not_run`, `not_run_reason: "pending execution"`, `attempts: 0`, `triage: null`, `data_source` (least real `env.json` `data[]` entry for it; none → `real`), `evidence: []`, `history: []`; browser lane + `tool` |
 | `findings`, `judge_rounds` | `[]` (`adherence` added at Q7b) |
-| `residual_state` | `provider: url` → every `env.json` `data[]` entity; `script` → `[]` (`environment.md`) |
+| `residual_state` | `provider: url` → every `env.json` `data[]` entity; `script`/`auto` → `[]` (+ data in `auto` shared volumes) |
 
 Every planned scenario stays in ledger. Never delete one to go green.
 

@@ -20,7 +20,9 @@ Infer `docs/context/qa-profile.md` from repo evidence. Runs at Q0 when profile a
 | In-repo E2E folder (`e2e-tests/`, `cypress.config.*` / `playwright.config.*` below the repo root, no own `.git`) | `e2e_root` = that folder; Q8 MR project = `tracker.product_project`; `e2e_git.base_branch` = the product repo's integration branch (ask) | Single-project mode: product and E2E share one git root and one MR project |
 | Separate E2E repo (sibling / submodule with own `AGENTS.md` + runner config) | `e2e_root` = its path; `e2e_authoring: auto` | Its own skills win at Q8 |
 | No runner config | `runner: none` `# inferred` | Critical AC verdict cap applies |
-| `docker-compose*.yml`, `compose*.y*ml`, stack scripts | `environment.provider: script` candidate, health URL from `healthcheck` | Never run compose. `scripts/qa-env.sh` absent → keep `script` placeholder; human scaffolds it from `../templates/qa-env.template.sh` (`qa-env-contract.md`) |
+| Project `qa-env` script (e.g. `scripts/qa-env.sh`) | `provider: script`, `script: <path>` | Own script wins over `auto` |
+| `docker-compose*.yml` / `compose*.y*ml`, no `qa-env` script | `provider: auto` (delete `script` line), then `python3 scripts/qa_env_discover.py check --repo .` | Machine facts → local cache, never profile (`env-discovery.md`). Not `# inferred`: unvalidated cache caps L1 itself |
+| Neither | template `provider: script` kept | Human scaffolds script from `../templates/qa-env.template.sh` (`qa-env-contract.md`), or sets `url` / `none` |
 | Deployed preview/review URL documented in repo | `provider: url`, `url`, `data.teardown: none` | |
 | `.env*.example` / `.env.*.example` | `auth.credentials_env` = variable **names** matching user/password/token | **FORBIDDEN:** read `.env`, real secrets, any value |
 | `.nextstage-harness/rules/project-rules.md` | `tracker.mcp_server` (GitLab MCP server row) | |
@@ -39,3 +41,4 @@ Infer `docs/context/qa-profile.md` from repo evidence. Runs at Q0 when profile a
 - `# inferred` caps autonomy at L1. Human confirms value → deletes marker → one review per project.
 - Never invent tracker ids, status keys, or credentials. Unknown → placeholder.
 - Profile = versioned file. Discovery writes it once; later runs read it, never overwrite. Profile exists + invalid → stop at Q0, report errors; no rediscovery.
+- Environment cache (`provider: auto`) = separate, local, rediscovered on fingerprint change; never written into profile.

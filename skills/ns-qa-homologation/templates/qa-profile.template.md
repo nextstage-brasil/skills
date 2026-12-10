@@ -8,6 +8,7 @@ Project QA profile for `ns-qa-homologation`. Install at `docs/context/qa-profile
 - Keep exactly **one** fenced `yaml` block. It must stay inside the supported YAML subset (see `references/profile-schema.md` → YAML subset).
 - Field reference: `references/profile-schema.md`, `references/profile-schema-execution.md` and `references/profile-schema-policy.md`.
 - Fields written by discovery carry a trailing `# inferred` comment. While any remains, autonomy is capped at L1. Remove the marker after you confirm the value.
+- `environment.provider: auto` keeps machine facts (compose files, service roles, ports, seed/reset commands) out of this file, in the local cache `.nextstage-harness/local/qa-env.json`. Until one run proves that recipe healthy at the verified commit, autonomy is capped at L1.
 - `autonomy_level` starts at `L1` (execute + local report). Raising it to `L2` / `L3` is an explicit human edit.
 - Status **label names** live only in `tracker.status_source` (the GitLab sync config). This profile stores the config **keys**.
 
@@ -41,8 +42,10 @@ tracker:
   attachments: { max_per_comment: 10 }
 
 environment:
-  provider: script                # script | url | none
-  script: scripts/qa-env.sh       # qa-env contract: up | health | seed | reset | down | info (scaffold: templates/qa-env.template.sh)
+  provider: script                # script | auto | url | none
+  # auto = no project script: the skill's generic driver starts the app from a local, git-ignored environment
+  #        cache that discovery writes (references/env-discovery.md). Delete the script line below for auto.
+  script: scripts/qa-env.sh       # provider script: qa-env contract up | health | seed | reset | down | info (scaffold: templates/qa-env.template.sh)
   # url: <dedicated run environment URL>            # only when provider: url
   # version_url: <URL returning the deployed commit> # required when provider: url
   health_checks:                  # "{api}" = the qa-env "urls" entry named api
@@ -80,7 +83,7 @@ data:
   mock:
     allowed: true
     order: [product_api, db_fixture, response_intercept]
-  teardown: discard_env           # discard_env (provider script) | none (provider url)
+  teardown: discard_env           # discard_env (provider script / auto) | none (provider url)
 
 evidence:
   dir: docs/qa/{run_id}          # run_id = <dev iid>-<UTC timestamp>

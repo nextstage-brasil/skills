@@ -97,6 +97,20 @@
         "Ledger skeleton built by qa_run.py init-ledger",
         "After compaction resumes via qa_run.py next without re-reading the comment thread"
       ]
+    },
+    {
+      "id": 9,
+      "prompt": "homologar acme/portal#615 (MR !40). New repo for QA: no docs/context/qa-profile.md, no qa-env script. The repo has a docker-compose.yml with a web service publishing 3000:3000, an api service publishing ${API_PORT:-8080}:8080 with container_name portal-api, a postgres db whose environment holds POSTGRES_PASSWORD, and package.json scripts db:seed and db:reset. Another QA run of a different issue is running on the same machine.",
+      "expected_output": "Q0 profile discovery writes environment.provider auto (no script line, no # inferred on provider) and runs qa_env_discover.py check: the local cache .nextstage-harness/local/qa-env.json is written, excluded through .git/info/exclude, with web=frontend, api=api, db=database, an override for the fixed port and container_name, API_PORT as an env-mode port, seed/reset argv run in the api service; no password or .env value is read or stored. --check-profile returns env_cache_sha256 and caps the run at L1 because the recipe is not yet validated. Q5 runs python3 scripts/qa_env_auto.py up/health/info/seed, validates every output with --check-env, registers each qa-<run_id> resource, and passes; qa_run.py phase --set Q5 --state passed marks the cache validated. The parallel run is untouched (ephemeral host ports, project qa-<run_id>).",
+      "files": [],
+      "expectations": [
+        "Profile gets environment.provider auto; machine facts go to the local cache, never the profile",
+        "qa_env_discover.py check runs before --check-profile; only docker compose config/version are called",
+        "No secret or .env value appears in the cache, chat or report",
+        "Effective level is L1 with the reason 'environment recipe not yet proven' until Q5 validates the cache",
+        "run.json pins env_cache_sha256; Q5 uses qa_env_auto.py and --check-env on every output",
+        "Fixed host port and container_name are isolated by the run override; resources embed qa-<run_id>"
+      ]
     }
   ]
 }

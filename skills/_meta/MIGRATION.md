@@ -74,6 +74,21 @@ No gate rule changes: every check of waves 0–2b holds; new commands reuse the 
 | `env.json` | 0.10.0 | `health` = `ok` \| `failed` (checks in `checks[]`), `commit_verified` bool: read by `init-ledger` + Q5 gate |
 | Tests + evals | 0.10.0 | `test_qa_run_cli.py`: navigator, phase gates, register, skeleton, diff plan; cards ≤ 1536 bytes, one per phase, every card / `next` command in `gate-commands.md`. Eval 8 (large MR, long runner console, compaction mid-Q6). Delegating Q6 to a cheaper subagent stays deferred: decide on measured eval runs |
 
+### Wave 4 — automatic environment discovery + local slot cache
+
+Additive: `provider: script` / `url` / `none` profiles and older run dirs unchanged. New rules bind only `provider: auto` runs (new in 0.11.0).
+
+| Surface | Version | Change |
+| ------- | ------- | ------ |
+| `ns-qa-homologation` profile | 0.10.0 → 0.11.0 | `environment.provider: auto` (requires `health_checks`; teardown `discard_env`). Profile = team policy only; machine facts → local cache. Own `environment.script` file present → `--check-profile` error (script wins). Template + `profile-discovery.md`: compose without qa-env script → `auto` |
+| Local cache | 0.11.0 | `.nextstage-harness/local/qa-env.json` (`templates/qa-env-cache.schema.json`) + generated `qa-env.md`. Excluded via `git rev-parse --git-path info/exclude` (`/.nextstage-harness/local/`, once). No secrets: env var names, argv arrays (`argv[0]` allowlist or repo script), secret scan on write |
+| Discovery | 0.11.0 | New `scripts/qa_env_discover.py check\|discover\|answer\|rediscover` (`qa_env_inventory.py`, `qa_env_compose.py`, `qa_env_recipe.py`, `qa_env_cache.py`, `qa_env_shell.py`). Read-only `docker compose config --no-interpolate --format json` + `version`; roles, port modes (ephemeral / env / fixed), fixed `container_name`, health paths, external volumes/networks (`shared`), seed/reset candidates. Ambiguity → `unresolved[]`, answered once, kept in `answers[]` |
+| Driver | 0.11.0 | New `scripts/qa_env_auto.py` (`qa_env_providers.py`: compose / fixed_url / slot): same qa-env contract, project `qa-<run_id>`, run worktree, reserved host ports for env-mode ports, run override (`ports: !override`, `container_name: !reset`, Compose ≥ 2.24.4). Q10 argv `python3 …/qa_env_auto.py down` |
+| Invalidation | 0.11.0 | Fingerprint (sources, `scripts` tables, Compose version) at Q0 `check`; `up` error `recipe: <signature>` → `rediscover` once per run (`run.json environment.rediscover`, `env.json attempts.rediscover`), re-pin, retry; else Blocked + report §7 "environment recipe needs review" + diff |
+| Trust | 0.11.0 | `--check-profile` (`auto`): cache missing / stale / unresolved → exit 3; not validated → cap L1; prints `env_cache_sha256` → `run.json` (required for `auto` runs 0.11.0+). Driver + Q5 gate refuse a recipe ≠ pin. Q5 passed validates cache (`validation {run_id, commit, recipe_sha256}`) |
+| Report | 0.11.0 | §7 rows: environment recipe sha256, recipe rediscovery / review (`templates/qa-report-i18n.json`, `en` + `pt-BR`) |
+| Tests + evals | 0.11.0 | `test_qa_env_discover.py`, `test_qa_env_auto.py` (fake `docker` on PATH, temp git repos, offline); eval 9 (new compose repo, parallel run). qa-env contract unchanged: `packages/harness/test/qa-env-fixture.mjs` untouched |
+
 ## Breaking change — harness installs no third-party skills (2026-11-30)
 
 Third-party skills (unpinned upstream content, run with agent permissions) leave install flow.

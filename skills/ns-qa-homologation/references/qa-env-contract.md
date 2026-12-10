@@ -1,6 +1,6 @@
 # qa-env contract
 
-Consumer script at profile `environment.script` (`provider: script`). Skill knows no Docker, slot, DB — only this contract. Scaffold: `../templates/qa-env.template.sh` (providers `fixed_url`, `compose`, `slot`; keep one). Q5 procedure: `environment.md`. Q10: `cleanup.md`.
+Consumer script at profile `environment.script` (`provider: script`). Skill knows no Docker, slot, DB — only this contract. Scaffold: `../templates/qa-env.template.sh` (providers `fixed_url`, `compose`, `slot`; keep one). `provider: auto`: bundled driver `python3 scripts/qa_env_auto.py` implements same contract from local cache (`env-discovery.md`); run from project root; refuses (exit 2) when cache recipe ≠ `run.json env_cache_sha256`; failed `up` caused by recipe → `error` `recipe: <signature>: …`. Q5 procedure: `environment.md`. Q10: `cleanup.md`.
 
 ## CLI
 

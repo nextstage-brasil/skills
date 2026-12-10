@@ -31,9 +31,12 @@ from qa_artifacts import (
     require_profile_pin,
 )
 from qa_automation_rules import selection_problems
+from qa_common import InvalidInput, created_since
+from qa_env_cache import load as load_env_cache
+from qa_env_cache import matches_pin
 from qa_judge_rules import LOOP_BLOCKED, LOOP_ENDED, LOOP_PASSED, AdherenceMissing, judge
 from qa_policy import load_policy
-from qa_run_rules import RELEASE_ANSWERS
+from qa_run_rules import AUTO_PROVIDER, ENV_CACHE_SINCE, RELEASE_ANSWERS
 from qa_schema_lite import load_schema
 from qa_verdict_rules import evaluate
 
@@ -101,7 +104,25 @@ def _q5(gate: GateInput) -> list[str]:
     errors = [] if env.get("health") == "ok" else [f"{ENV_FILE} health {env.get('health')!r} is not ok"]
     if env.get("commit_verified") is not True:
         errors.append(f"{ENV_FILE} commit_verified is not true (MR commit = deployed commit, or ancestry proven)")
-    return errors
+    return errors + _env_cache_errors(gate, env)
+
+
+def _env_cache_errors(gate: GateInput, env: dict) -> list[str]:
+    """provider auto: the cache that started the env is the pinned recipe; env.json mirrors the rediscovery count."""
+    run = gate.run
+    if run["environment"]["provider"] != AUTO_PROVIDER or not created_since(run, ENV_CACHE_SINCE):
+        return []
+    try:
+        cache = load_env_cache(gate.repo.resolve())
+    except InvalidInput as exc:
+        return exc.errors
+    if not matches_pin(cache, run):
+        return ["environment cache changed since Q0 (recipe != run.json env_cache_sha256): start a new run"]
+    expected = 1 if "rediscover" in run["environment"] else 0
+    recorded = (env.get("attempts") or {}).get("rediscover", 0)
+    if recorded != expected:
+        return [f"{ENV_FILE} attempts.rediscover {recorded!r} != {expected} (run.json environment.rediscover)"]
+    return []
 
 
 def _q6(gate: GateInput) -> list[str]:

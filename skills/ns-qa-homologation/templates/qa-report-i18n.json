@@ -674,6 +674,22 @@
       "en": "Skill version",
       "pt-BR": "Versão da skill"
     },
+    "row_env_cache": {
+      "en": "Environment recipe sha256 (local cache)",
+      "pt-BR": "sha256 da receita do ambiente (cache local)"
+    },
+    "row_env_recipe": {
+      "en": "Environment recipe",
+      "pt-BR": "Receita do ambiente"
+    },
+    "env_recipe_review": {
+      "en": "needs review: rediscovered once ({signature}), environment still failed. Changed: {changed}",
+      "pt-BR": "precisa de revisão: redescoberta uma vez ({signature}) e o ambiente continuou falhando. Mudou: {changed}"
+    },
+    "env_recipe_rediscovered": {
+      "en": "rediscovered once ({signature}). Changed: {changed}",
+      "pt-BR": "redescoberta uma vez ({signature}). Mudou: {changed}"
+    },
     "row_browser_tools": {
       "en": "Browser tools",
       "pt-BR": "Ferramentas de navegador"

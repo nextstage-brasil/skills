@@ -2,7 +2,8 @@
 """Deterministic gate for ns-qa-homologation. Stdlib only.
 
 Modes (exactly one):
-  --check-profile PATH   QA profile Markdown (one fenced yaml block)
+  --check-profile PATH   QA profile Markdown (one fenced yaml block); provider auto: local environment cache
+                         present, fresh, answered (else exit 3), not validated -> L1 cap, env_cache_sha256 printed
   --check-plan RUN_DIR   L0 artifacts RUN_DIR/acceptance.yml + RUN_DIR/plan.yml (+ issue-lines.json:
                          every issue criteria line maps to an AC or an exclusion; required from 0.8.0)
   --check-ledger PATH    qa-ledger.json; evidence/JUnit paths relative to the run dir
@@ -48,16 +49,18 @@ from qa_artifacts import (  # noqa: E402
     require_profile_pin,
 )
 from qa_common import InvalidInput, Rejected, utc_timestamp, write_json_atomic  # noqa: E402
+from qa_env_cache import assess  # noqa: E402
 from qa_env_rules import check_env_output  # noqa: E402
 from qa_output import Output, add_verbose  # noqa: E402
 from qa_policy import load_policy  # noqa: E402
-from qa_profile_rules import check_profile  # noqa: E402
+from qa_profile_rules import ProfileReport, check_profile  # noqa: E402
 from qa_resume import NO_MR, SUPERSEDED, decide, mark_superseded  # noqa: E402
-from qa_run_rules import check_run  # noqa: E402
+from qa_run_rules import AUTO_PROVIDER, check_run  # noqa: E402
 from qa_schema_lite import SchemaLiteError, load_schema  # noqa: E402
 from qa_verdict_rules import evaluate  # noqa: E402
 from qa_yaml_lite import YamlLiteError  # noqa: E402
 
+ENV_CACHE_CAP = "L1"  # an environment recipe not yet proven by a healthy run caps autonomy like `# inferred`
 EXIT_OK = 0
 EXIT_REJECTED = 2
 EXIT_INVALID = 3
@@ -80,7 +83,19 @@ def _run_profile(args: argparse.Namespace) -> tuple[int, dict]:
         raise InvalidInput(f"profile: {exc.strerror or exc}") from exc
     except (YamlLiteError, UnicodeDecodeError) as exc:
         raise InvalidInput(f"profile: {exc}") from exc
+    if report.provider == AUTO_PROVIDER and not report.errors:
+        _with_env_cache(report, Path(args.repo).resolve())
     return (EXIT_OK if not report.errors else EXIT_INVALID), report.as_dict()
+
+
+def _with_env_cache(report: ProfileReport, repo: Path) -> None:
+    """provider auto (Q0 only, not every profile reader): cache present, fresh, answered; not yet validated by a
+    healthy run -> effective level capped at L1. Pins the recipe hash for run.json."""
+    assessment = assess(repo)
+    report.errors.extend(assessment.errors)
+    report.env_cache_sha256 = assessment.recipe_sha256
+    if assessment.cap_reason and not assessment.errors:
+        report.add_cap(ENV_CACHE_CAP, assessment.cap_reason)
 
 
 def _run_plan(args: argparse.Namespace) -> tuple[int, dict]:
@@ -182,7 +197,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     group.add_argument("--check-env", metavar="QA_ENV_OUTPUT_JSON")
     group.add_argument("--verdict", metavar="LEDGER_JSON")
     parser.add_argument("--profile", metavar="PROFILE_MD", help="--verdict: QA profile (verdict.*, execution.runner)")
-    parser.add_argument("--repo", default=".", help="repo root for profile tracker.status_source")
+    parser.add_argument("--repo", default=".", help="repo root (tracker.status_source, environment cache)")
     parser.add_argument("--evidence-dir", metavar="RUN_DIR",
                         help="run dir that ledger evidence/JUnit paths are relative to (default: ledger dir)")
     parser.add_argument("--run-id", help="--check-env: expected run_id")
@@ -194,7 +209,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
 # Compact success summary per mode (None = the whole result: small reports the next step reads).
 _SUMMARIES = {
     "profile": ("autonomy_declared", "autonomy_effective", "autonomy_caps", "inferred", "warnings",
-                "profile_sha256", "skill_version"),
+                "profile_sha256", "env_cache_sha256", "skill_version"),
     "verdict": ("verdict", "label_key", "confidence"),
 }
 

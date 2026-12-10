@@ -97,6 +97,17 @@ class ProfileReport:
     effective_level: str | None = None
     level_caps: list[str] = field(default_factory=list)
     profile_sha256: str | None = None
+    provider: str | None = None
+    env_cache_sha256: str | None = None  # provider auto: recipe hash run.json pins at Q0
+
+    def add_cap(self, level: str, reason: str) -> None:
+        """Extra cap found outside the profile (environment cache): effective = min(effective, level)."""
+        if self.effective_level is None:
+            return
+        if _LEVELS.index(level) < _LEVELS.index(self.effective_level):
+            self.effective_level = level
+        if _LEVELS.index(level) < _LEVELS.index(self.declared_level):
+            self.level_caps.append(reason)
 
     def as_dict(self) -> dict:
         return {
@@ -108,6 +119,7 @@ class ProfileReport:
             "autonomy_effective": self.effective_level,
             "autonomy_caps": self.level_caps,
             "profile_sha256": self.profile_sha256,
+            "env_cache_sha256": self.env_cache_sha256,
             "skill_version": SKILL_VERSION,
         }
 
@@ -319,18 +331,32 @@ def _checked(raw: bytes, schema: SchemaLite) -> tuple[ProfileReport, dict | None
     report.warnings.extend(_evidence_dir_warnings(data))
     report.warnings.extend(_browser_tool_warnings(data))
     declared = data.get("autonomy_level")
+    provider = (data.get("environment") or {}).get("provider")
+    report.provider = provider if isinstance(provider, str) else None
     if declared in _LEVELS:
         report.declared_level = declared
         if not report.errors:
-            provider = (data.get("environment") or {}).get("provider")
             report.effective_level, report.level_caps = _effective_level(declared, report.inferred, provider)
     return report, data
+
+
+def _auto_script_errors(data: dict, repo: Path) -> list[str]:
+    """A project's own qa-env script wins over the generic driver: provider auto must not shadow it."""
+    environment = data.get("environment") or {}
+    script = environment.get("script")
+    if environment.get("provider") != "auto" or not isinstance(script, str) or _PLACEHOLDER.match(script):
+        return []
+    if (repo / script).is_file():
+        return [f"environment.script: {script} exists, and the project's own qa-env script takes priority over "
+                "the generic driver: set environment.provider: script (or delete the script line)"]
+    return []
 
 
 def check_profile(profile_path: Path, repo: Path, schema: SchemaLite) -> ProfileReport:
     """Raises OSError / YamlLiteError when the profile cannot be read or parsed."""
     report, data = _checked(profile_path.read_bytes(), schema)
     if data is not None:
+        report.errors.extend(_auto_script_errors(data, repo))
         report.warnings.extend(_status_key_warnings(data, repo))
     return report
 

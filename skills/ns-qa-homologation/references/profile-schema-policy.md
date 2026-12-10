@@ -7,10 +7,10 @@ Continuation of `profile-schema.md` (legend, YAML subset, gate extras there). `R
 | Key | R | Type / values | Default | Rule |
 | --- | - | ------------- | ------- | ---- |
 | `run_prefix` | R | string | — | Run data id = prefix + `run_id` |
-| `seed.kind` / `seed.ref` | R | `api`\|`script`\|`none` / string | — | Preconditions before tests. `script` → `qa-env seed` (provider `script` only). `api` → agent calls product API `ref`. Cycle: `environment.md` |
+| `seed.kind` / `seed.ref` | R | `api`\|`script`\|`none` / string | — | Preconditions before tests. `script` → `qa-env seed` (provider `script` / `auto`). `api` → agent calls product API `ref`. Cycle: `environment.md` |
 | `mock.allowed` | — | bool | `true` | Hard-to-create data only |
 | `mock.order` | — | list | `[product_api, db_fixture, response_intercept]` | Most real → most artificial; scenario records `data_source` |
-| `teardown` | R | `discard_env`\|`none` | — | `provider: script` (run-owned slot) → `discard_env` required; Q10 discard removes data. `provider: url` → `none`: nothing discarded; leftovers → ledger `residual_state` |
+| `teardown` | R | `discard_env`\|`none` | — | `provider: script` / `auto` (run-owned slot) → `discard_env` required; Q10 discard removes data. `provider: url` → `none`: nothing discarded; leftovers → ledger `residual_state` |
 
 ### `evidence`
 

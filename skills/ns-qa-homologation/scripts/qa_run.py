@@ -6,7 +6,8 @@ Subcommands (all: --run-dir RUN_DIR):
                paths filled, record argv. Reads run.json only (+ qa-judgment.json loop state)
   phase        --profile MD --set Qn --state passed|running|failed|skipped [--note TEXT] [--repo .]
                passed: re-runs that phase's exit gate first (references/gate-commands.md); skipped: Q8 only.
-               Then updates run.json phases[] (+ phase on passed), --check-run rules
+               Then updates run.json phases[] (+ phase on passed), --check-run rules. Q5 passed + provider auto:
+               marks the environment cache validated (healthy up, verified commit, pinned recipe)
   register     --kind KIND --id ID --via qa-env|agent [--repo-root PATH] [--phase Qn]
                appends a created_resources entry (default phase = the one after run.json phase), --check-run rules
   init-ledger  [--url-name app] [--browser-tool ID [--tool-missing CAP]...] [--repo .]
@@ -47,14 +48,19 @@ from qa_artifacts import (  # noqa: E402
     read_yaml,
     require_profile_pin,
 )
-from qa_common import InvalidInput, Rejected, utc_timestamp, write_json_atomic  # noqa: E402
+from qa_common import DEFAULT_PROFILE, InvalidInput, Rejected, utc_timestamp, write_json_atomic  # noqa: E402
 from qa_diff_plan import DIFF_PLAN_FILE, MAX_LINES, diff_plan  # noqa: E402
+from qa_env_cache import load as load_env_cache  # noqa: E402
+from qa_env_cache import matches_pin  # noqa: E402
+from qa_env_cache import save as save_env_cache  # noqa: E402
+from qa_env_cache import validated  # noqa: E402
+from qa_env_shell import Shell  # noqa: E402
 from qa_next import RunPaths, decide, next_step  # noqa: E402
 from qa_output import Output, add_verbose  # noqa: E402
 from qa_phase_gates import SKIPPABLE, GateInput, gate_errors, level_problem, order_problems  # noqa: E402
 from qa_profile_rules import load_valid_profile  # noqa: E402
 from qa_resume import PHASE_ORDER  # noqa: E402
-from qa_run_rules import check_run  # noqa: E402
+from qa_run_rules import AUTO_PROVIDER, check_run  # noqa: E402
 from qa_scaffold import BrowserTool, ledger_skeleton, with_phase, with_resource  # noqa: E402
 from qa_schema_lite import SchemaLiteError, load_schema  # noqa: E402
 from qa_yaml_lite import YamlLiteError  # noqa: E402
@@ -62,7 +68,7 @@ from qa_yaml_lite import YamlLiteError  # noqa: E402
 EXIT_OK = 0
 EXIT_REJECTED = 2
 EXIT_INVALID = 3
-DEFAULT_PROFILE = "docs/context/qa-profile.md"
+ENV_PHASE = "Q5"
 
 
 def _checked_run(run: object) -> dict:
@@ -119,7 +125,20 @@ def cmd_phase(args: argparse.Namespace) -> dict:
         errors += gate_errors(args.set, gate)
         if errors:
             raise Rejected(*(f"{args.set} gate: {error}" for error in errors))
-    return {"wrote": _write_run(run_dir, updated), "phase": updated["phase"], "set": args.set, "state": args.state}
+    result = {"wrote": _write_run(run_dir, updated), "phase": updated["phase"], "set": args.set, "state": args.state}
+    if args.set == ENV_PHASE and args.state == "passed" and run["environment"]["provider"] == AUTO_PROVIDER:
+        result["env_cache"] = _validate_env_cache(run_dir, run, Path(args.repo).resolve())
+    return result
+
+
+def _validate_env_cache(run_dir: Path, run: dict, repo: Path) -> str:
+    """Q5 passed (healthy, commit verified) with the pinned recipe: the recipe is now proven (no L1 cap next run)."""
+    cache = load_env_cache(repo)
+    if not matches_pin(cache, run):
+        return "not validated: cache is not the recipe pinned at Q0"
+    env = read_json(run_dir / ENV_FILE, ENV_FILE)
+    save_env_cache(repo, validated(cache, run["run_id"], env["commit"], utc_timestamp()), Shell())
+    return "validated"
 
 
 def cmd_register(args: argparse.Namespace) -> dict:
@@ -212,7 +231,7 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
 
 _SUMMARY_KEYS = {
     "next": ("step",),
-    "phase": ("phase", "set", "state"),
+    "phase": ("phase", "set", "state", "env_cache"),
     "register": ("resource",),
     "init-ledger": ("scenarios", "criteria"),
     "diff-plan": ("argv_prefix", "max_lines", "review", "skipped"),

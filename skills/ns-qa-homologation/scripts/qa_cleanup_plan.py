@@ -42,7 +42,7 @@ from qa_output import Output, add_verbose  # noqa: E402
 from qa_artifacts import CLEANUP_PLAN_FILE  # noqa: E402
 from qa_phase_gates import ENDING_ANSWERS, LEVEL_PHASES, automation_errors, judge_errors as judge_gate_errors  # noqa: E402
 from qa_profile_rules import load_valid_profile  # noqa: E402
-from qa_run_rules import check_run  # noqa: E402
+from qa_run_rules import AUTO_PROVIDER, check_run  # noqa: E402
 from qa_schema_lite import SchemaLiteError, load_schema  # noqa: E402
 
 EXIT_OK = 0
@@ -65,6 +65,7 @@ L1_KEPT_FILES = ("report.md", "qa-ledger.json", "verdict.json", "qa-judgment.jso
                  "runner/", "raw/spec-fix/")  # round manifests + spec fix diffs: the gate re-checks them
 DEFAULT_LOG = "docs/qa/cleanup.log"
 DEFAULT_SCRIPT = "<environment.script>"
+AUTO_DRIVER = Path(__file__).resolve().parent / "qa_env_auto.py"  # provider auto: the generic qa-env driver
 WORKTREE_PRECONDITIONS = ("no pending changes (never --force)", "branch pushed when it carries commits")
 
 # Full success = every phase gate of the effective level passed (any verdict); L2+ also every capture uploaded.
@@ -148,10 +149,11 @@ def _keep(resource: dict, reason: str) -> dict:
 class _StepFactory:
     """Turns one registered resource into a step. Commands are argv lists; `command` is the shell-quoted form."""
 
-    def __init__(self, run_path: str, run_id: str, policy: CleanupPolicy):
+    def __init__(self, run_path: str, run_id: str, policy: CleanupPolicy, provider: str):
         self._run_path = run_path
         self._run_id = run_id
         self._policy = policy
+        self._env_command = ["python3", str(AUTO_DRIVER)] if provider == AUTO_PROVIDER else [policy.env_script]
 
     def delete(self, resource: dict, keep_files: tuple[str, ...] = ()) -> dict:
         argv = self._argv(resource)
@@ -173,7 +175,7 @@ class _StepFactory:
         """None = agent file operation on the evidence dir (no command)."""
         if resource["via"] == "qa-env":
             return [
-                self._policy.env_script, "down", "--run", self._run_id, "--manifest", self._run_path,
+                *self._env_command, "down", "--run", self._run_id, "--manifest", self._run_path,
                 "--resource", f"{resource['kind']}:{resource['id']}",
             ]
         if resource["kind"] == "worktree":
@@ -285,7 +287,7 @@ def build_plan(run: dict, outcome: str, policy: CleanupPolicy, run_path: str, pr
         if errors:
             raise Rejected(*(f"outcome success not proven by run.json {error}" for error in errors))
     decide = _decision_for(outcome, _withheld(run))
-    factory = _StepFactory(run_path, run["run_id"], policy)
+    factory = _StepFactory(run_path, run["run_id"], policy, run["environment"]["provider"])
     for resource in _ordered(run["created_resources"]):
         step, kept = decide(resource, level, policy, factory)
         if step:

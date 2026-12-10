@@ -391,8 +391,21 @@ def _environment_block(view: ReportView) -> list[str]:
         ("row_resets", str(environment["resets"])),
         ("row_mr_commit", code(mr["commit"]) if mr.get("commit") else ""),
         ("row_ancestry", proof),
+        ("row_env_recipe", _env_recipe(view)),
         *commit_rows(view),
     ])
+
+
+def _env_recipe(view: ReportView) -> str:
+    """provider auto: the run's one rediscovery and the recipe diff; still failing -> needs review."""
+    run = view.inputs.run
+    rediscover = run["environment"].get("rediscover")
+    if not rediscover:
+        return ""
+    changed = "; ".join(f"{item['path']}: {item['old']} → {item['new']}" for item in rediscover["changed"]) or "—"
+    failed = any(item["phase"] == "Q5" and item["state"] == "failed" for item in run["phases"])
+    key = "env_recipe_review" if failed else "env_recipe_rediscovered"
+    return cell(view.labels.text(key, signature=rediscover["signature"], changed=changed))
 
 
 def _run_block(view: ReportView) -> list[str]:
@@ -406,6 +419,7 @@ def _run_block(view: ReportView) -> list[str]:
         ("row_level_caps", cell("; ".join(level["caps"]))),
         ("row_profile", code(run["profile_sha256"])),
         ("row_skill_version", code(run["skill_version"]) if run.get("skill_version") else ""),
+        ("row_env_cache", code(run["env_cache_sha256"]) if run.get("env_cache_sha256") else ""),
         ("row_browser_tools", cell("; ".join(tools))),
     ])
 

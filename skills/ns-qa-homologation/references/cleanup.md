@@ -12,7 +12,7 @@ Resource created → `python3 scripts/qa_run.py register --run-dir <run_dir> --k
 | `worktree` | `qa-env up`, or agent (`git -C <repo_root> worktree add <id>`; Q6 E2E repo, Q8) | `qa-env` \| `agent` |
 | `evidence_dir` | agent (Q0 run dir = `evidence.dir`) | `agent` |
 
-Id rule (schemas + template): `^[A-Za-z0-9.][A-Za-z0-9._/:@+-]*$`, no `..` (no whitespace, shell metacharacters, leading `-`, absolute path). Embeds `run_id` boundary-aware: iid not preceded by digit, optional `-`/`_`/`.`, date, `t`, time, `z`, not followed by `[0-9a-z]`; case-insensitive (`qa-142-…` ≠ run `42-…`). `provider: url` / `none` → no `qa-env` resources. `repo_root` (worktree only; schema `repoPath`: relative, same charset minus `:`, no `..`) = repo the worktree belongs to, relative to project root; `id` relative to it.
+Id rule (schemas + template): `^[A-Za-z0-9.][A-Za-z0-9._/:@+-]*$`, no `..` (no whitespace, shell metacharacters, leading `-`, absolute path). Embeds `run_id` boundary-aware: iid not preceded by digit, optional `-`/`_`/`.`, date, `t`, time, `z`, not followed by `[0-9a-z]`; case-insensitive (`qa-142-…` ≠ run `42-…`). `provider: url` / `none` → no `qa-env` resources; `auto` → `qa-env` = `qa_env_auto.py`. `repo_root` (worktree only; schema `repoPath`: relative, same charset minus `:`, no `..`) = repo the worktree belongs to, relative to project root; `id` relative to it.
 
 ## Outcome
 
@@ -52,7 +52,7 @@ Anything not in `run.json` (shared/daily stack, base images, other runs' resourc
 1. `python3 scripts/qa_gate.py --check-run <run_dir>/run.json` → exit 0.
 2. `python3 scripts/qa_cleanup_plan.py --run <run_dir>/run.json --outcome <outcome> --profile docs/context/qa-profile.md` (profile validated like Q0; invalid → exit 3; `success` without `--profile` → exit 3). `run_q10: false` → stop here.
 3. Execute `steps` in `order` (containers → volumes/db → images → worktrees → evidence), one at a time. Run `argv` directly (no shell); `command` = same argv shell-quoted, for display:
-   - `via: qa-env` → `<environment.script> down --run <id> --manifest <run.json> --resource <kind>:<id>`; validate with `--check-env`.
+   - `via: qa-env` → `<environment.script> down --run <id> --manifest <run.json> --resource <kind>:<id>` (`auto`: `python3 <skill>/scripts/qa_env_auto.py down …`); validate with `--check-env`.
    - `worktree` (agent) → check `preconditions` first; `git -C <repo_root> worktree remove <id>`; **never** `--force`; dirty → failure.
    - `evidence_dir` (`argv: null`, ordered last) → file operation: `delete_except` keeps `keep_files`; `delete` removes whole dir. L1: before it, `qa_report.py render --run-dir <run_dir> --profile <md> --cleanup-plan <run_dir>/cleanup-plan.json` → report §8 lists kept resources (`report-rendering.md`).
 4. **First failure → stop.** Keep everything not yet removed; no retry, no force.

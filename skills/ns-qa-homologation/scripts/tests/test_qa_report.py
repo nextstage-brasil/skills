@@ -156,6 +156,22 @@ class RenderTests(_RunCase):
         self.assertEqual(self.cli("render")[0], 3)
 
 
+class EnvRecipeRowTests(_RunCase):
+    """provider auto: report §7 shows the pinned recipe hash and the run's one rediscovery with its diff."""
+
+    def test_recipe_rows(self):
+        run_path = self.run_dir / "run.json"
+        run = json.loads(run_path.read_text(encoding="utf-8"))
+        run["environment"] = {"provider": "auto", "rediscover": {
+            "at": "2026-11-24T12:00:00Z", "signature": "port_in_use", "old_recipe_sha256": "1" * 64,
+            "new_recipe_sha256": "2" * 64, "changed": [{"path": "compose.override", "old": "a", "new": "b"}]}}
+        run["env_cache_sha256"] = "2" * 64
+        run_path.write_text(json.dumps(run), encoding="utf-8")
+        text = self.rendered()
+        self.assertIn(f"`{'2' * 64}`", text)
+        self.assertIn("rediscovered once (port_in_use). Changed: compose.override: a → b", text)
+
+
 class PortugueseRenderTests(_RunCase):
     language = "pt-BR"
 

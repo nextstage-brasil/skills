@@ -14,13 +14,15 @@ from pathlib import Path, PurePosixPath
 
 # Skill version (SKILL.md metadata.version; sync test). run.json `skill_version` = the version that created the
 # run: fields added by a version are required only in runs that record it (older run dirs stay resumable).
-SKILL_VERSION = "0.10.0"
+SKILL_VERSION = "0.11.0"
 _VERSION = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)$")
 
 # Resource ids are interpolated into commands (docker, git, stack tools): the
 # JSON schemas and templates/qa-env.template.sh enforce this same pattern.
 RESOURCE_ID_PATTERN = r"^(?!.*\.\.)[A-Za-z0-9.][A-Za-z0-9._/:@+-]*$"
-_RUN_ID = re.compile(r"^([0-9]+)-([0-9]{8})T([0-9]{4})Z$")
+RUN_ID_FORMAT = re.compile(r"^([0-9]+)-([0-9]{8})T([0-9]{4})Z$")  # <dev iid>-<UTC YYYYMMDDTHHMMZ>
+DEFAULT_PROFILE = "docs/context/qa-profile.md"
+DEFAULT_EVIDENCE_DIR = "docs/qa/{run_id}"
 
 # Evidence layout (relative to the run dir): JUnit reports under results/ (one file, or a round folder
 # results/<round>/ of files), every per-scenario capture under evidence/ as S-<n>-<seq>-<slug>.<ext> (qa_evidence.py).
@@ -122,7 +124,7 @@ def run_id_regex(run_id: str) -> str:
     iid not preceded by a digit, optional [-_.] separator, date, t, time, z,
     not followed by [0-9a-z]; compared on the lower-cased raw id.
     """
-    match = _RUN_ID.match(run_id)
+    match = RUN_ID_FORMAT.match(run_id)
     if not match:
         raise ValueError(f"run_id {run_id!r} is not <iid>-<YYYYMMDD>T<HHMM>Z")
     iid, date, time = match.groups()

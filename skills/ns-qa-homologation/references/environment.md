@@ -7,14 +7,15 @@ Env dedicated to run, healthy, at MR commit, seeded. Output `<run_dir>/env.json`
 | `environment.provider` | Env source | Run-owned | `up` / `down` | Seed | Commit from |
 | ---------------------- | ---------- | --------- | ------------- | ---- | ----------- |
 | `script` | `qa-env` creates it | yes (registered resources) | yes | `qa-env seed` or product API | `qa-env info` |
+| `auto` | `python3 scripts/qa_env_auto.py` (generic `qa-env`) from local cache (`env-discovery.md`) | yes | yes | `qa-env seed` or product API | `qa-env info` |
 | `url` | Provisioned outside agent, dedicated to this run | **never** — Q10 never touches it | no | product API only | `environment.version_url` |
 | `none` | — | — | — | — | — (no execution; effective L0) |
 
 Isolation `slot` only: env dedicated to this run. Shared env → MUST NOT seed or execute; stop.
 
-## Steps (`provider: script`)
+## Steps (`provider: script` / `auto`)
 
-1. `up --run <run_id> --ref <MR head commit>`. `mr: none` → ref = dev issue source branch when known, else skip `up`; verdict Blocked later.
+1. `up --run <run_id> --ref <MR head commit>`. `mr: none` → ref = dev issue source branch when known, else skip `up`; verdict Blocked later. `auto` `up` exit 1 → `qa_env_discover.py rediscover --run-dir <run_dir> --up-output <file>`: `retry_up` → `up` once more; `env_failure` → **Failures**; `blocked` → Q5 `failed` (`env-discovery.md` → Invalidation).
 2. Validate output (`--check-env`); register each resource (`qa_run.py register`, `cleanup.md`) **before** next call.
 3. `health` → script checks.
 4. Profile `health_checks`, in order: `http` → resolve `{name}` from qa-env `urls`, GET, status = `expect`; `login` → one authentication via `auth.strategy` (credentials from `auth.credentials_env` / `credentials_file`, never printed); reuse session per `auth.session_check`. Unknown `{name}` → stall.
@@ -40,12 +41,12 @@ Isolation `slot` only: env dedicated to this run. Shared env → MUST NOT seed o
 
 | Key | Content |
 | --- | ------- |
-| `provider` | `script` \| `url` |
+| `provider` | `script` \| `auto` \| `url` |
 | `urls[]` | `{name, url}` from `up`/`info` (url: `[{name: app, url}]`) |
 | `commit`, `mr_commit`, `commit_verified` | Observed, expected, bool |
 | `health`, `checks[]` | `ok` \| `failed`; script + profile check results |
 | `data[]` | `{entity, ref, data_source[, scenarios]}` seeded; `scenarios` (S-ids) = which failure cards show the ref (absent → every card) |
-| `attempts` | `{env_reset, reseed}` counters |
+| `attempts` | `{env_reset, reseed}` counters; `auto`: + `rediscover` (0/1, = `run.json environment.rediscover`) |
 
 Feeds ledger `environment {commit, url, health, resets}` (`qa_run.py init-ledger`: `urls[name=app]`, `attempts.env_reset`).
 
@@ -62,7 +63,7 @@ Feeds ledger `environment {commit, url, health, resets}` (`qa_run.py init-ledger
 
 - Every scenario declares `data_source` in ledger. Non-`real` counted normally; report lists them apart.
 - **Test** (Q6, `execution-lanes.md`) uses only prepared data.
-- **Discard**: `provider: script` → Q10 removes env (`data.teardown: discard_env`). `provider: url` → `teardown: none`: nothing deleted.
+- **Discard**: `provider: script` / `auto` → Q10 removes env (`data.teardown: discard_env`). `provider: url` → `teardown: none`: nothing deleted.
 
 ## `residual_state`
 
@@ -73,6 +74,7 @@ Ledger key always present (`[]` = nothing left). One `{entity, ref, reason}` per
 | Class | Signal | Action | Cap | Exhausted |
 | ----- | ------ | ------ | --- | --------- |
 | ENV | `up`/`reset` exit 1, `health` not ok, profile health check fail, timeout, systemic 5xx | `reset` (or re-run `up` when env never came up) → steps 3–5 | 2 per run | Stop run; verdict **Blocked**; keep all (Q10 outcome `blocked`) |
+| Recipe (`auto`) | `up` error `recipe: <signature>` | rediscover + `up` once (step 1) | 1 per run, apart from ENV | Q5 `failed`; verdict **Blocked**; report §7 "environment recipe needs review" |
 | DATA | Precondition missing, prefix conflict, `seed` exit 1 | Reseed (`seed` / API) → re-run scenario | 2 per scenario | Scenario `blocked`; others continue |
 | Contract break | `--check-env` exit 2/3, exit/`ok` mismatch, exit 2 refusal, non-run-owned id, unexpected answer | **Stall** (SKILL.md): stop + ask — phase, what was tried, what is needed | — | — |
 

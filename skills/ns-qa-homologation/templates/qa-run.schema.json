@@ -83,6 +83,10 @@
     "profile_sha256": {
       "$ref": "#/$defs/sha256"
     },
+    "env_cache_sha256": {
+      "$ref": "#/$defs/sha256",
+      "description": "provider auto: recipe hash of the local environment cache at Q0 (--check-profile env_cache_sha256), like profile_sha256. qa_env_auto.py refuses a cache whose recipe differs; re-pinned only by qa_env_discover.py rediscover. Required for provider auto runs created by 0.11.0+."
+    },
     "environment": {
       "type": "object",
       "additionalProperties": false,
@@ -93,10 +97,77 @@
         "provider": {
           "enum": [
             "script",
+            "auto",
             "url",
             "none"
           ],
           "description": "Profile environment.provider at Q0."
+        },
+        "rediscover": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "at",
+            "signature",
+            "old_recipe_sha256",
+            "new_recipe_sha256",
+            "changed"
+          ],
+          "description": "provider auto: the one rediscovery of this run (qa_env_discover.py rediscover after an up failed with a recipe signature). Present = the limit (1 per run) is used.",
+          "properties": {
+            "at": {
+              "$ref": "#/$defs/timestamp"
+            },
+            "signature": {
+              "enum": [
+                "override_refused",
+                "unknown_service",
+                "port_in_use",
+                "missing_file",
+                "invalid_compose"
+              ]
+            },
+            "old_recipe_sha256": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/sha256"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "new_recipe_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "changed": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "path",
+                  "old",
+                  "new"
+                ],
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "old": {
+                    "type": "string",
+                    "maxLength": 120
+                  },
+                  "new": {
+                    "type": "string",
+                    "maxLength": 120
+                  }
+                }
+              }
+            }
+          }
         }
       }
     },
@@ -283,24 +354,56 @@
         {
           "type": "object",
           "additionalProperties": false,
-          "required": ["ref", "head_sha"],
+          "required": [
+            "ref",
+            "head_sha"
+          ],
           "properties": {
-            "ref": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*![0-9]{1,9}$", "description": "<project path>!<iid>" },
-            "head_sha": { "type": "string", "pattern": "^[0-9a-f]{7,64}$" }
+            "ref": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._/-]*![0-9]{1,9}$",
+              "description": "<project path>!<iid>"
+            },
+            "head_sha": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{7,64}$"
+            }
           }
         },
-        { "type": "null" }
+        {
+          "type": "null"
+        }
       ]
     },
     "superseded": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["at", "head_sha"],
+      "required": [
+        "at",
+        "head_sha"
+      ],
       "description": "Written by qa_gate.py --check-resume when the delivery changed after Q1: the run never continues or publishes; its registered resources stay for its own cleanup.",
       "properties": {
-        "at": { "$ref": "#/$defs/timestamp" },
-        "head_sha": { "anyOf": [{ "type": "string", "pattern": "^[0-9a-f]{7,64}$" }, { "type": "null" }], "description": "MR head read on resume (null = no MR found)." },
-        "by_run": { "type": "string", "minLength": 1, "description": "run_id of the run that replaced it (optional)." }
+        "at": {
+          "$ref": "#/$defs/timestamp"
+        },
+        "head_sha": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9a-f]{7,64}$"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "MR head read on resume (null = no MR found)."
+        },
+        "by_run": {
+          "type": "string",
+          "minLength": 1,
+          "description": "run_id of the run that replaced it (optional)."
+        }
       }
     },
     "publication": {
@@ -315,14 +418,36 @@
         "status_guard": {
           "type": "object",
           "additionalProperties": false,
-          "required": ["current", "decision", "reason", "preview_sha256", "at"],
+          "required": [
+            "current",
+            "decision",
+            "reason",
+            "preview_sha256",
+            "at"
+          ],
           "description": "qa_publish_plan.py status-check right before set_issue_status (runs created by 0.8.0+): the status is set only over qa_running and with no newer run marker on the issue.",
           "properties": {
-            "current": { "type": "string", "minLength": 1, "description": "QA issue status label read just before." },
-            "decision": { "enum": ["set", "skipped"] },
-            "reason": { "type": "string", "minLength": 1 },
-            "preview_sha256": { "$ref": "#/$defs/sha256" },
-            "at": { "$ref": "#/$defs/timestamp" }
+            "current": {
+              "type": "string",
+              "minLength": 1,
+              "description": "QA issue status label read just before."
+            },
+            "decision": {
+              "enum": [
+                "set",
+                "skipped"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            },
+            "preview_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "at": {
+              "$ref": "#/$defs/timestamp"
+            }
           }
         },
         "published_parts": {
@@ -331,11 +456,23 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["part", "sha256", "at"],
+            "required": [
+              "part",
+              "sha256",
+              "at"
+            ],
             "properties": {
-              "part": { "type": "integer", "minimum": 1 },
-              "sha256": { "$ref": "#/$defs/sha256", "description": "sha256 of the posted comment body." },
-              "at": { "$ref": "#/$defs/timestamp" }
+              "part": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "sha256": {
+                "$ref": "#/$defs/sha256",
+                "description": "sha256 of the posted comment body."
+              },
+              "at": {
+                "$ref": "#/$defs/timestamp"
+              }
             }
           }
         },
@@ -538,10 +675,18 @@
                 "items": {
                   "type": "object",
                   "additionalProperties": false,
-                  "required": ["path", "sha256"],
+                  "required": [
+                    "path",
+                    "sha256"
+                  ],
                   "properties": {
-                    "path": { "type": "string", "pattern": "^automation/[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*\\.xml$" },
-                    "sha256": { "$ref": "#/$defs/sha256" }
+                    "path": {
+                      "type": "string",
+                      "pattern": "^automation/[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*\\.xml$"
+                    },
+                    "sha256": {
+                      "$ref": "#/$defs/sha256"
+                    }
                   }
                 }
               },
