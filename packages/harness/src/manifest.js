@@ -85,3 +85,30 @@ export function writeManifestSkills(projectRoot, entry = {}) {
   }
   return manifest.skills;
 }
+
+/**
+ * Remove ids from manifest.skills.external (third-party skills no longer shipped).
+ * @param {string[]} names
+ */
+export function dropManifestExternalSkills(projectRoot, names) {
+  const path = manifestPath(projectRoot);
+  if (!existsSync(path) || names.length === 0) {
+    return false;
+  }
+
+  const raw = readFileSync(path, 'utf8');
+  const manifest = JSON.parse(raw);
+  const external = manifest.skills?.external;
+  if (!Array.isArray(external)) {
+    return false;
+  }
+
+  const drop = new Set(names);
+  manifest.skills.external = external.filter((name) => !drop.has(name));
+  const next = `${JSON.stringify(manifest, null, 2)}\n`;
+  if (next === raw) {
+    return false;
+  }
+  writeFileSync(path, next, 'utf8');
+  return true;
+}

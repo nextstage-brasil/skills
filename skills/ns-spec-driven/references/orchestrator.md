@@ -4,7 +4,7 @@ Drive partitioned version to completion **and implement it in this same session*
 
 ## Session boot
 
-`../../../ns-harness/references/session-boot.md` + `../../../ns-harness/references/artifact-layout.md`. Obey `AGENTS.md` already in context (no tool-Read). Load `core-subversions` and execution-routing / scope-isolation rules from `.nextstage-harness/rules/*` when present. Do not assume stack until rules or context resolve it. Human: project's configured language (`AGENTS.md`; default user's language). Code and comments English.
+`../../ns-harness/references/session-boot.md` + `../../ns-harness/references/artifact-layout.md`. Obey `AGENTS.md` already in context (no tool-Read). Load `core-subversions` and execution-routing / scope-isolation rules from `.nextstage-harness/rules/*` when present. Do not assume stack until rules or context resolve it. Human: project's configured language (`AGENTS.md`; default user's language). Code and comments English.
 
 ## Session inputs (ask once if missing)
 
@@ -31,7 +31,7 @@ Drive partitioned version to completion **and implement it in this same session*
 ## Orchestration mandate
 
 - Execute **all** pending work in **roadmap DAG order** (respect inter-slice dependencies).
-- `delivery-units.md` exists: dispatch **by unit** — worktree `.worktrees/{unit}`, wave barrier, **one commit/MR per unit**. Sequential in-session by default; parallel workers only if Gate 4 said so. Failed unit blocks next wave.
+- `delivery-units.md` exists: dispatch **by unit** — worktree `.worktrees/{unit}` (first unit may reuse pre-existing linked worktree per `../../ns-harness/references/worktree-setup.md` Step 0; later/parallel units own tree), wave barrier, **one commit/MR per unit**. Sequential in-session by default; parallel workers only if Gate 4 said so. Failed unit blocks next wave.
 - No units file: one **slice** at a time, in-session; one Conventional Commit per slice.
 - **Do not** ask "start next slice?", "continue?", or "commit?" between units/slices.
 - **Do** implement tasks in this session (`ns-coder`); **do not** spawn `coder-agent` per unit/slice. Update handoff rows as each task completes so compaction/restart resumes from disk.
@@ -58,7 +58,7 @@ Each slice whose roadmap `status` is `planned` or `in_progress`:
 
 1. **Select** next `{subversion_san}` per roadmap DAG order.
 2. **Mark** roadmap row `in_progress`.
-3. **Execute** the slice in-session — follow `ns-coder` inline (no spawn; `../../../ns-harness/references/subagent-dispatch.md` Default: one session). Scope **only**:
+3. **Execute** the slice in-session — follow `ns-coder` inline (no spawn; `../../ns-harness/references/subagent-dispatch.md` Default: one session). Scope **only**:
    - `{version_san}`, `{subversion_san}`
    - Paths limited to resolved slice folder — `sdd/subversions/{subversion_san}/` first, else legacy `subversions/{subversion_san}/` (`artifact-layout.md` **Legacy path resolution**); also load `docs/context/` per **Implementation boot rule** before coding (+ layer rules from harness as needed)
    - Mandate: implement **all** tasks of slice, no confirmation between tasks, commit once at slice end (step 5)

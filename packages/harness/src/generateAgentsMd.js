@@ -67,7 +67,7 @@ function buildSubagentsSection(projectRoot, installed) {
     return '_No harness subagent bridges (install coder/reviewer/task skills via a preset)._';
   }
 
-  return `Invoke via Cursor/Claude project agents (e.g. \`/coder-agent\`, \`/reviewer-agent\`, \`/task-writer-agent\`) — **exact** \`name\` from this table, **only when the user explicitly asks** for a subagent (\`subagent-dispatch.md\`). Per the spawn gate, default = Tasks, Execute and Review all run in the current session; the host harness manages context. **FORBIDDEN:** child Task \`inherit\` / \`coder\` / \`reviewer\` / \`generalPurpose\` as stand-in for a requested bridge. Each bridge obeys this \`AGENTS.md\` (already in context — no tool-Read), boots rules per \`session-boot.md\`, then the mapped skill. Edit \`model\` in \`.nextstage-harness/manifest.json\` → \`subagents\`; \`harness update\` never resets your model.
+  return `Invoke via Cursor/Claude project agents (e.g. \`/coder-agent\`, \`/reviewer-agent\`, \`/task-writer-agent\`) — **exact** \`name\` from this table, **only when the user explicitly asks** for a subagent (\`subagent-dispatch.md\`). Per the spawn gate, default = Tasks, Execute and Review all run in the current session; the host harness manages context. **FORBIDDEN:** child Task \`inherit\` / \`coder\` / \`reviewer\` / \`generalPurpose\` / \`general-purpose\` as stand-in for a requested bridge. Each bridge obeys this \`AGENTS.md\` (already in context — no tool-Read), boots rules per \`session-boot.md\`, then the mapped skill. Edit \`model\` in \`.nextstage-harness/manifest.json\` → \`subagents\`; \`harness update\` never resets your model.
 
 | Agent | Skill | Model (cursor / claude) |
 | ----- | ----- | ----------------------- |
@@ -210,12 +210,8 @@ function buildInstalledSkillsSection(installed) {
   return `| Role | Skills |\n| ---- | ------ |\n${rows.join('\n')}`;
 }
 
-function buildSkillCreatorSection(installed) {
-  const has = installed.includes('skill-creator');
-  if (has) {
-    return 'Follow `.agents/skills/skill-creator/SKILL.md` for workflow, evals, and description optimization. Save project skills under `.agents/skills/<name>/` — path overrides and sync: installed `ns-harness` → `references/project-skill-authoring.md`. After each create or edit run `npx @nextstage-brasil/harness sync`.';
-  }
-  return 'Install Anthropics **skill-creator** to author project-local skills in `.agents/skills/`:\n\n```bash\nnpx skills add https://github.com/anthropics/skills --skill skill-creator -y\n```\n\nOr: `npx @nextstage-brasil/harness --preset full --yes` (installs skill-creator). Then read `.agents/skills/skill-creator/SKILL.md` and `ns-harness` → `references/project-skill-authoring.md`.';
+function buildProjectSkillsSection() {
+  return 'Author project-local skills under `.agents/skills/<name>/` per installed `ns-harness` → `references/project-skill-authoring.md`. The harness never installs third-party skills; review any upstream skill (source + pinned commit) before adding it. After each create or edit run `npx @nextstage-brasil/harness sync`.';
 }
 
 /** Acceptance-tier exception is embedded only when the skill it authorizes is installed. */
@@ -357,7 +353,7 @@ ${buildComplementsNote(installed)}
 
 ### Project-local skills
 
-${buildSkillCreatorSection(installed)}
+${buildProjectSkillsSection()}
 
 ## Hard stops / FORBIDDEN
 

@@ -63,7 +63,7 @@ Run in this order. They are stages, not alternatives.
 
 Former names: `ns-agent-engineering` becomes `ns-agent-adaptation`; `ns-multi-agent-architect` becomes `ns-agent-architecture` (`retired-skills.json`).
 
-Project-local skill authoring: install Anthropics `skill-creator` (`npx skills add https://github.com/anthropics/skills --skill skill-creator -y`) — see `ns-harness` → `references/project-skill-authoring.md`.
+Project-local skill authoring: see `ns-harness` → `references/project-skill-authoring.md`. The harness never installs third-party skills; `harness update` removes the ones older versions installed, and `harness init` only lists them for human review.
 
 Migration notes: [`MIGRATION.md`](MIGRATION.md) (summary) and [`skills/_meta/MIGRATION.md`](skills/_meta/MIGRATION.md) (full history).
 
@@ -92,7 +92,7 @@ See `packages/harness/README.md` for all flags. Install and migration details: `
 | `qa` | Extends `gitlab`. Adds `ns-qa-homologation` (acceptance homologation) + `ns-e2e-tests`. Python 3.9+ required. |
 | `project-manager` | PM face (`ns-project-manager` + `ns-requirements-enricher`). No SDD or code workers. |
 | `frontend` | UI design, reverse prototyping, visual appearance guides. Alias: `frontend-prototype`. |
-| `agents` | Extends `spec-driven`. Adds the agent pipeline (Stage 1 `ns-agent-adaptation`, Stage 2 `ns-agent-architecture`, Stage 3 `ns-langgraph-agents`, Stage 4 `ns-agent-platform`) + `ns-postgres-rag` + `ns-graphrag`, plus LangChain/MCP/Vitest/eval externals. Aliases: `agent-creator`, `agents-api`. |
+| `agents` | Extends `spec-driven`. Adds the agent pipeline (Stage 1 `ns-agent-adaptation`, Stage 2 `ns-agent-architecture`, Stage 3 `ns-langgraph-agents`, Stage 4 `ns-agent-platform`) + `ns-postgres-rag` + `ns-graphrag`. Aliases: `agent-creator`, `agents-api`. |
 | `full` | Bundled NS presets: `qa` (extends `gitlab`) + `frontend` + `project-manager` + `agents` (plus leftover skills those presets already list). Includes `ns-postgres-rag` and `ns-graphrag` via `agents`. |
 
 Aliases: `frontend-prototype` → `frontend`, `spec-driven-gitlab` → `gitlab`, `agent-creator` / `agents-api` → `agents`.

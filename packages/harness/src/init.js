@@ -9,15 +9,14 @@ import {
   listPresets,
   assertPresetHarnessCompatible,
   warnMissingDepends,
+  resolveDepends,
 } from './catalog.js';
-import { installSkillCreator, installSkills, installExternalSkills } from './installer.js';
+import { installSkills } from './installer.js';
 import {
-  getExternalPreset,
-  isExternalSkill,
-  listExternalPresets,
-  listExternalStacks,
-  resolveInstallPlan,
-} from './externalSkills.js';
+  formatRemovedExternalsSummary,
+  pruneRemovedExternals,
+  thirdPartySuggestions,
+} from './thirdPartySkills.js';
 import { scaffoldProject } from './scaffold.js';
 import { resolveSource } from './source.js';
 import { syncRules } from './syncRules.js';
@@ -54,7 +53,7 @@ export async function runInit(argv = {}) {
   );
 
   const plan = await resolveInstallPlanFromArgv(argv, detection);
-  if (plan.nsSkills.length === 0 && plan.externalSkills.length === 0) {
+  if (plan.nsSkills.length === 0) {
     p.cancel('No skills selected.');
     process.exit(1);
   }
@@ -71,11 +70,7 @@ export async function runInit(argv = {}) {
     }
   }
 
-  const skillSummary = [
-    plan.nsSkills.length > 0 ? `NextStage (${plan.nsSkills.length}): ${plan.nsSkills.join(', ')}` : null,
-    plan.externalSkills.length > 0 ? `External (${plan.externalSkills.length}): ${plan.externalSkills.join(', ')}` : null,
-  ].filter(Boolean).join('\n');
-  p.log.step(skillSummary);
+  p.log.step(`NextStage (${plan.nsSkills.length}): ${plan.nsSkills.join(', ')}`);
 
   const scaffoldOptions = resolveScaffoldOptions(argv);
   const agentFlags = argv.agent ?? [];
@@ -97,9 +92,6 @@ export async function runInit(argv = {}) {
     if (plan.presetIncludes?.length) {
       p.log.info(`Preset includes (${plan.presetIncludes.length}): ${plan.presetIncludes.join(', ')}`);
     }
-    if (plan.externalSkills.length > 0) {
-      p.log.info(`External skills: ${plan.externalSkills.join(', ')}`);
-    }
     p.log.info(`Agents: ${agents.join(', ')}`);
     if (agentFlags.length === 0) {
       logResolvedAgents(detection.projectRoot, []);
@@ -114,22 +106,23 @@ export async function runInit(argv = {}) {
   spinner.start('Installing skills via npx skills add…');
 
   try {
-    if (plan.nsSkills.length > 0) {
-      installSkills(plan.nsSkills, installOptions);
-    }
-    if (plan.installSkillCreator) {
-      spinner.message('Installing skill-creator (anthropics/skills)…');
-      installSkillCreator(installOptions);
-    }
-    if (plan.externalSkills.length > 0) {
-      spinner.message(`Installing external skills: ${plan.externalSkills.join(', ')}…`);
-      installExternalSkills(plan.externalSkills, installOptions);
-    }
+    installSkills(plan.nsSkills, installOptions);
     spinner.stop('Skills installed.');
   } catch (error) {
     spinner.stop('Installation failed.');
     p.cancel(error instanceof Error ? error.message : String(error));
     process.exit(1);
+  }
+
+  try {
+    const summary = formatRemovedExternalsSummary(
+      pruneRemovedExternals(detection.projectRoot, { agents }),
+    );
+    if (summary) {
+      p.log.success(summary);
+    }
+  } catch (error) {
+    p.log.warn(error instanceof Error ? error.message : String(error));
   }
 
   try {
@@ -207,10 +200,6 @@ export async function runInit(argv = {}) {
       writeManifestSkills(detection.projectRoot, {
         preset: argv.preset ?? null,
         ns: plan.nsSkills,
-        external: [
-          ...plan.externalSkills,
-          ...(plan.installSkillCreator ? ['skill-creator'] : []),
-        ],
       });
       const gitignoreResult = syncGitignore(detection.projectRoot, { create: true });
       if (gitignoreResult.written.length > 0) {
@@ -260,7 +249,7 @@ export async function runInit(argv = {}) {
   try {
     const claudeMd = syncClaudeMd(detection.projectRoot, { agents });
     if (claudeMd.written.length > 0) {
-      p.log.success('Created CLAUDE.md (Claude Code boot stub)');
+      p.log.success(claudeMd.upgraded ? 'Upgraded CLAUDE.md (legacy Claude Code boot stub)' : 'Created CLAUDE.md (Claude Code boot stub)');
     }
   } catch (error) {
     p.log.warn(error instanceof Error ? error.message : String(error));
@@ -285,6 +274,7 @@ export async function runInit(argv = {}) {
       projectRoot: detection.projectRoot,
       scaffoldRan,
       noScaffold: Boolean(scaffoldOptions.skip),
+      thirdPartySuggestions: thirdPartySuggestions(plan.nsSkills),
     }),
     'Next steps',
   );
@@ -321,9 +311,7 @@ async function resolveProjectDir(argvDir) {
 
 async function resolveInstallPlanFromArgv(argv, detection) {
   if (argv.all) {
-    return wrapInstallPlan(resolveInstallPlan({ nsSkillIds: allSkillNames() }), {
-      installSkillCreator: true,
-    });
+    return wrapInstallPlan(allSkillNames());
   }
 
   if (argv.preset) {
@@ -331,26 +319,14 @@ async function resolveInstallPlanFromArgv(argv, detection) {
   }
 
   if (argv.skill?.length) {
-    const nsSkillIds = [];
-    const externalSkillIds = [];
-    for (const skill of argv.skill) {
-      if (isExternalSkill(skill)) {
-        externalSkillIds.push(skill);
-      } else {
-        nsSkillIds.push(skill);
-      }
-    }
-    return wrapInstallPlan(resolveInstallPlan({ nsSkillIds, externalSkillIds }));
+    return wrapInstallPlan(argv.skill);
   }
 
   if (!process.stdin.isTTY || argv.yes) {
-    return wrapInstallPlan(resolveInstallPlan({ nsSkillIds: allSkillNames() }), {
-      installSkillCreator: true,
-    });
+    return wrapInstallPlan(allSkillNames());
   }
 
   const presetDocs = listPresetDocuments(resolveRepoRoot());
-  const presetDocNames = new Set(presetDocs.map((doc) => doc.name));
   const mode = await p.select({
     message: 'What do you want to install?',
     initialValue: 'spec-driven',
@@ -359,13 +335,7 @@ async function resolveInstallPlanFromArgv(argv, detection) {
         value: doc.name,
         label: `${doc.name} (${doc.description})`,
       })),
-      { value: 'all', label: 'All NextStage skills', hint: 'excludes agents external skills' },
-      ...listExternalPresets()
-        .filter((preset) => !presetDocNames.has(preset.id))
-        .map((preset) => ({
-          value: `external:${preset.id}`,
-          label: `${preset.id} (${preset.description})`,
-        })),
+      { value: 'all', label: 'All NextStage skills' },
       { value: 'manual', label: 'Choose manually' },
     ],
   });
@@ -376,17 +346,7 @@ async function resolveInstallPlanFromArgv(argv, detection) {
   }
 
   if (mode === 'all') {
-    return wrapInstallPlan(resolveInstallPlan({ nsSkillIds: allSkillNames() }), {
-      installSkillCreator: true,
-    });
-  }
-
-  if (mode.startsWith('external:')) {
-    const preset = getExternalPreset(mode.slice('external:'.length));
-    return wrapInstallPlan(resolveInstallPlan({
-      nsSkillIds: preset?.nsSkills ?? ['ns-harness'],
-      externalSkillIds: preset?.skills ?? [],
-    }));
+    return wrapInstallPlan(allSkillNames());
   }
 
   if (mode !== 'manual') {
@@ -398,40 +358,25 @@ async function resolveInstallPlanFromArgv(argv, detection) {
 
 function planFromPresetId(presetId) {
   const indexed = getPreset(presetId);
-  const canonicalId = indexed?.name ?? presetId;
-  const externalPreset = getExternalPreset(canonicalId) ?? getExternalPreset(presetId);
-
-  if (!indexed && !externalPreset) {
+  if (!indexed) {
     throw new Error(`Unknown preset: ${presetId}`);
   }
 
-  if (indexed) {
-    assertPresetHarnessCompatible(indexed.requires_harness);
-  }
+  assertPresetHarnessCompatible(indexed.requires_harness);
 
-  const nsSkillIds = [...new Set([
-    ...(indexed?.skills ?? []),
-    ...(externalPreset?.nsSkills ?? []),
-  ])];
-
-  return wrapInstallPlan(resolveInstallPlan({
-    nsSkillIds,
-    externalSkillIds: externalPreset?.skills ?? [],
-  }), {
-    presetIncludes: indexed?.includes ?? [],
-    presetWarnings: indexed?.warnings ?? [],
-    dependsWarnings: indexed ? warnMissingDepends(indexed.skills) : [],
-    installSkillCreator: indexed?.name === 'full',
+  return wrapInstallPlan(indexed.skills, {
+    presetIncludes: indexed.includes ?? [],
+    presetWarnings: indexed.warnings ?? [],
+    dependsWarnings: warnMissingDepends(indexed.skills),
   });
 }
 
-function wrapInstallPlan(plan, extras = {}) {
+function wrapInstallPlan(nsSkillIds, extras = {}) {
   return {
-    ...plan,
+    nsSkills: resolveDepends([...new Set(nsSkillIds)]),
     presetIncludes: extras.presetIncludes ?? [],
     presetWarnings: extras.presetWarnings ?? [],
     dependsWarnings: extras.dependsWarnings ?? [],
-    installSkillCreator: extras.installSkillCreator ?? false,
   };
 }
 
@@ -440,7 +385,6 @@ async function selectSkillsManually(detection) {
   const selectedNs = new Set(
     detection.kind === 'new' ? alwaysInstallSkills() : [],
   );
-  const selectedExternal = new Set();
 
   for (const category of categories) {
     const options = category.skills.map((skill) => ({
@@ -465,33 +409,7 @@ async function selectSkillsManually(detection) {
     }
   }
 
-  for (const stack of listExternalStacks()) {
-    const options = stack.skills.map((skill) => ({
-      value: skill.id,
-      label: `${skill.id} (${skill.label})`,
-    }));
-
-    const picked = await p.multiselect({
-      message: `${stack.label} — external`,
-      options,
-      required: false,
-      initialValues: [...selectedExternal].filter((skillId) => stack.skills.some((skill) => skill.id === skillId)),
-    });
-
-    if (p.isCancel(picked)) {
-      p.cancel('Init cancelled.');
-      process.exit(0);
-    }
-
-    for (const skillId of picked) {
-      selectedExternal.add(skillId);
-    }
-  }
-
-  return wrapInstallPlan(resolveInstallPlan({
-    nsSkillIds: [...selectedNs],
-    externalSkillIds: [...selectedExternal],
-  }));
+  return wrapInstallPlan([...selectedNs]);
 }
 
 function resolveScaffoldOptions(argv) {
@@ -517,28 +435,12 @@ export function printList(options = {}) {
 
   if (showPresets) {
     p.log.step('Presets (presets/index.json)');
-    const listedIds = new Set();
     for (const preset of listPresets()) {
-      listedIds.add(preset.id);
       p.log.info(`${preset.id} — ${preset.label ?? preset.description}`);
       if (preset.includes?.length) {
         p.log.message(`includes: ${preset.includes.join(', ')}`);
       }
       p.log.message(`resolved (${preset.skills.length}): ${preset.skills.join(', ')}`);
-      const attached = getExternalPreset(preset.id) ?? getExternalPreset(preset.name);
-      if (attached?.skills?.length) {
-        p.log.message(`External: ${attached.skills.join(', ')}`);
-      }
-    }
-
-    const leftoverExternal = listExternalPresets().filter((preset) => !listedIds.has(preset.id));
-    if (leftoverExternal.length > 0) {
-      p.log.step('External presets (opt-in)');
-      for (const preset of leftoverExternal) {
-        p.log.info(`${preset.id} — ${preset.label}`);
-        p.log.message(`NS: ${preset.nsSkills.join(', ')}`);
-        p.log.message(`External: ${preset.skills.join(', ')}`);
-      }
     }
   }
 
@@ -556,10 +458,7 @@ export function printList(options = {}) {
   }
 
   if (showPresets) {
-    const presetIds = [...new Set([
-      ...listPresets().map((preset) => preset.id),
-      ...listExternalPresets().map((preset) => preset.id),
-    ])].join(' | ');
+    const presetIds = listPresets().map((preset) => preset.id).join(' | ');
 
     p.note(
       [

@@ -1,16 +1,11 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AGENTS_SKILLS_DIR, HARNESS_ROOT } from './agentsLayout.js';
-import { isExternalSkill } from './externalSkills.js';
 import { listInstalledSkillNames } from './prepare.js';
 import { loadRetiredSkills } from './pruneRetiredSkills.js';
 
 function uniqueSorted(values) {
   return [...new Set(values)].sort();
-}
-
-function classifySkill(name) {
-  return isExternalSkill(name) ? 'external' : 'ns';
 }
 
 /**
@@ -58,11 +53,7 @@ export function migrateRetiredSkillRefs(projectRoot, options = {}) {
   const nextExternal = new Set(recordedExternal.filter((name) => !drop.has(name)));
 
   for (const newName of replacements) {
-    if (classifySkill(newName) === 'external') {
-      nextExternal.add(newName);
-    } else {
-      nextNs.add(newName);
-    }
+    nextNs.add(newName);
   }
 
   const nextSkills = {

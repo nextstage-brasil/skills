@@ -3,11 +3,11 @@ import { join } from 'node:path';
 import * as p from '@clack/prompts';
 import { listInstalledSkillNames } from './prepare.js';
 import { allSkillNames } from './catalog.js';
-import { isExternalSkill } from './externalSkills.js';
+import { formatRemovedExternalsSummary, pruneRemovedExternals } from './thirdPartySkills.js';
 import { readManifestSkills, writeManifestSkills } from './manifest.js';
 import { syncGitignore } from './syncGitignore.js';
 import { untrackManagedSkills } from './untrackManagedSkills.js';
-import { updateInstalledSkills } from './installer.js';
+import { installSkills } from './installer.js';
 import { isRetiredSkillName, pruneRetiredSkills } from './pruneRetiredSkills.js';
 import {
   migrateRetiredSkillRefs,
@@ -25,7 +25,7 @@ import { syncRootReadme } from './syncRootReadme.js';
 import { planSkillUpdates } from './skillUpdateDiff.js';
 
 function isManaged(name) {
-  return isExternalSkill(name) || allSkillNames().includes(name);
+  return allSkillNames().includes(name);
 }
 
 /** Installed skills plus those recorded in manifest.skills (restores a deleted .agents/). */
@@ -57,10 +57,7 @@ function reconcileSkillTracking(projectRoot, skills) {
   const managed = skills.filter(isManaged);
   const details = [];
 
-  writeManifestSkills(projectRoot, {
-    ns: managed.filter((name) => !isExternalSkill(name)),
-    external: managed.filter(isExternalSkill),
-  });
+  writeManifestSkills(projectRoot, { ns: managed });
 
   if (syncGitignore(projectRoot, { create: true }).written.length > 0) {
     details.push('Updated .gitignore with harness ignore paths');
@@ -92,6 +89,14 @@ export async function runUpdate(argv = {}) {
     p.log.info(
       `${label}: ${migration.migrations.map((entry) => `${entry.oldName} → ${entry.newName}`).join(', ')}`,
     );
+  }
+
+  // Third-party skills are no longer shipped: delete harness-installed copies first.
+  const removedSummary = formatRemovedExternalsSummary(
+    pruneRemovedExternals(projectRoot, { dryRun, agents }),
+  );
+  if (removedSummary) {
+    p.log.info(removedSummary);
   }
 
   const { skills: listed, notInstalled } = listSkillsToUpdate(projectRoot, argv.skill ?? []);
@@ -161,9 +166,7 @@ export async function runUpdate(argv = {}) {
     source: argv.source,
   };
 
-  if (diff.toUpdate.length > 0) {
-    updateInstalledSkills(diff.toUpdate, installOptions);
-  }
+  installSkills(diff.toUpdate, installOptions);
 
   const details = [...trackingDetails];
 
@@ -199,7 +202,7 @@ export async function runUpdate(argv = {}) {
 
   const claudeMd = syncClaudeMd(projectRoot, { agents });
   if (claudeMd.written.length > 0) {
-    details.push('Created CLAUDE.md (Claude Code boot stub)');
+    details.push(claudeMd.upgraded ? 'Upgraded CLAUDE.md (legacy Claude Code boot stub)' : 'Created CLAUDE.md (Claude Code boot stub)');
   }
 
   const readmeResult = refreshHarnessReadme(projectRoot);

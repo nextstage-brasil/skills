@@ -7,7 +7,7 @@ Objective reference for `@nextstage-brasil/harness` — what gets installed, how
 ```
 # Project root (harness --dir)
 AGENTS.md                         # entry pointer (human-edited)
-CLAUDE.md                         # stub: Rules boot + AGENTS.md + .claude/agents (if missing)
+CLAUDE.md                         # stub: @AGENTS.md import + rules/subagents pointers (if missing; legacy stub upgraded)
 .nextstage-harness/               # CANONICAL — edit rules here
   README.md                       # Human guide (add/edit rules)
   manifest.json
@@ -28,7 +28,7 @@ docs/context|specs|versions/      # SDD artifacts (.gitkeep in each)
 
 **Skills:** canonical in `.agents/skills/` (Skills CLI). **Cursor** (including subagents) discovers skills there directly. **Claude Code** reads `.claude/skills/` — `harness sync` symlinks from canonical when Claude is a target agent. Invoke via the Skills menu / slash (e.g. `/ns-coder`).
 
-**Project-local skills:** install Anthropics `skill-creator` — `npx skills add https://github.com/anthropics/skills --skill skill-creator -y` (or `--preset full` installs it). Follow `.agents/skills/skill-creator/SKILL.md`; path overrides in installed `ns-harness` → `references/project-skill-authoring.md`. Run `harness sync` after each create or edit.
+**Project-local skills:** follow installed `ns-harness` → `references/project-skill-authoring.md`. The harness installs no third-party skills; review any upstream skill (source + pinned commit) before adding it yourself. Run `harness sync` after each create or edit.
 
 ## 2. Commands
 
@@ -129,12 +129,12 @@ Both read the same canonical rule bodies from `.nextstage-harness/rules/`. Skill
 Commit:
 
 - `.nextstage-harness/` (canonical rules + manifest)
-- Not committed: `.agents/skills/ns-*`, external skills, `skills-lock.json` (gitignored; restored from `manifest.json` → `skills` via `harness update`). Project-authored skills under `.agents/skills/` stay committed.
+- Not committed: `.agents/skills/ns-*`, `skills-lock.json` (gitignored; restored from `manifest.json` → `skills` via `harness update`). Legacy third-party skills recorded under `skills.external` are deleted by `harness update`, never restored. Project-authored skills under `.agents/skills/` stay committed.
 - `AGENTS.md`, `CLAUDE.md` (if present)
 
 Do **not** commit generated adapters — `harness sync` manages a block in `.gitignore`:
 
-- `/.cursor/rules/`, `/.cursor/agents/`, `/.claude/`
+- `/.cursor/rules/`, `/.cursor/agents/`, `/.claude/skills/`, `/.claude/agents/`, `/.claude/rules/`, `/.claude/worktrees/`, `/.claude/settings.local.json`
 
 After clone, run `npx @nextstage-brasil/harness sync` to regenerate adapters locally.
 
@@ -210,7 +210,7 @@ npx @nextstage-brasil/harness agents-md
 npx @nextstage-brasil/harness agents-md --force   # overwrite hand-edited file
 ```
 
-**Output:** `AGENTS.md`, `CLAUDE.md` (Rules boot + AGENTS.md + `.claude/agents`)
+**Output:** `AGENTS.md`, `CLAUDE.md` (`@AGENTS.md` import + rules/subagents pointers)
 
 Step 5 of `/ns-harness prepare` refines this with project context.
 

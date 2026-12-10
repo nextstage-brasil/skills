@@ -2,6 +2,25 @@
 
 Migration notes for skills promoted into this repository as the canonical home for agent-agnostic workflows.
 
+## Breaking change — harness installs no third-party skills (2026-11-30)
+
+Third-party skills (unpinned upstream content, run with agent permissions) leave install flow.
+
+| Before | After |
+| ------ | ----- |
+| `--preset agents` installed 8 externals (`langchain-*`, `mcp-builder`, `vitest`, `llm-evaluation`, `postgresql-table-design`) | NextStage skills only |
+| `--preset full` / `--all` / `--yes` installed Anthropics `skill-creator` | Not installed; `ns-harness` → `references/project-skill-authoring.md` self-contained |
+| `retired-skills.json`: `ns-skill-creator` → `skill-creator`, `langchain-fundamentals` / `langgraph-persistence` → externals | `ns-skill-creator` → `ns-harness`; old langchain ids join cleanup list |
+| `npx skills` unpinned | Pinned `SKILLS_CLI` (`packages/harness/src/installer.js`) |
+
+`templates/third-party-skills.json` replaces `external-skills.json`. Drives `harness update` / `init` cleanup and review-only suggestions printed after `init`.
+
+Cleanup removes skill dir + agent adapters + `manifest.skills.external` + `skills-lock.json` entry — only when harness-owned (recorded in manifest, or lock `source` matches listed upstream). Same-name skill from other source untouched.
+
+`postgresql-table-design` content absorbed (MIT, attributed) into `ns-harness` → `references/postgres-schema-design.md`; linked from `ns-coder`, `ns-reviewer`, `ns-postgres-rag`.
+
+**Consumer action:** `npx @nextstage-brasil/harness update` (`--dry-run` previews removals). Want a third-party skill back → review source, install yourself at pinned commit: `npx skills add <source>@<commit-sha> --skill <id>`. Skills installed by hand outside harness (not in manifest, other source) → audit manually.
+
 ## `ns-qa-homologation` 0.6.0 — Phase 6: orchestrator integration (2026-11-25)
 
 Routing row 0 (explicit keyword), `qa-agent` bridge, dev → QA handoff. Spawn rule unchanged (D21): subagent only when asked by name; else in-session. No automatic URL routing (D33).
@@ -105,6 +124,22 @@ Groundwork for planned `ns-qa-homologation`. No new catalog skill; no `catalog.j
 | `docs/qa-homologation/` | — | Phase 0 contracts: `profile-schema.md`, `qa-ledger.schema.json` (moved into skill in Phase 1) |
 
 Consumers: `harness agents-md --force` to pick up the pointer line. Board-sync configs: no key renames.
+
+## Claude Code alignment (2026-11-18)
+
+Harness outputs now work for Claude Code without changing Cursor or Antigravity behavior. Each change is either Claude-only (adapter/stub) or a bug fix for every host.
+
+| Surface | Change | Cursor / Antigravity impact |
+| ------- | ------ | --------------------------- |
+| `CLAUDE.md` stub | `@AGENTS.md` import (Claude Code does not load `AGENTS.md` natively); calm wording; dropped `@.claude/agents` (directories cannot be imported). Unchanged legacy stubs upgrade on `sync` / `update` / `agents set`; edited files are left alone | None — file is Claude-only |
+| Claude subagent adapter | `readonly: true` → `disallowedTools: Edit, Write, NotebookEdit` (Claude Code has no `readonly` field) | None — Cursor adapter keeps `readonly` |
+| Claude-only install (`--agent claude-code`) | Adds the skills CLI `universal` agent so skills land in `.agents/skills/` with `.claude/skills/` symlinks; `agents-md` and subagent seeding now work | None — Cursor/Antigravity already used `.agents/skills/` |
+| Managed `.gitignore` | Blanket `/.claude/` replaced by generated paths only (`skills/`, `agents/`, `rules/`, `worktrees/`, `settings.local.json`); legacy line removed on sync. Prune of an excluded Claude agent keeps `.claude/settings.json` | None |
+| Cross-skill paths | 109 wrong-depth relative links fixed (e.g. `../../ns-harness/` from `SKILL.md`); new CI step `validate-skill-links.js` | Fix for all hosts |
+| Layer rule paths | `ns-backend-tests`, `ns-gitlab-ci-generator`, `ns-spec-driven` unit-test generator read `.md` canonical rules (were `.mdc`) | Fix for all hosts |
+| `ns-harness` 1.6.0 → 1.7.0 | `session-boot.md`: skip Reads of rules the host already injected (Read canonical when absent — Antigravity, missing adapter, fresh subagent). `subagent-dispatch.md`: Claude spawn vehicle. Question-tool wording covers `AskQuestion` / `AskUserQuestion` | Antigravity keeps reading canonical rules |
+
+Consumers: `npx @nextstage-brasil/harness update` (or `sync`) refreshes adapters, `CLAUDE.md` stub, and `.gitignore`. A hand-edited `CLAUDE.md` needs the `@AGENTS.md` line added manually.
 
 ## Engineering guardrails + Test tiers (2026-10-24)
 

@@ -1,0 +1,78 @@
+{
+  "_comment": "Third-party skills the harness never installs. `harness update` deletes harness-installed copies; init suggests entries without `suggest: false` for human review.",
+  "stacks": {
+    "authoring": {
+      "label": "Skill authoring tooling",
+      "always": true
+    },
+    "agents": {
+      "label": "Agent / LLM / RAG projects",
+      "whenAnySkill": [
+        "ns-agent-architecture",
+        "ns-langgraph-agents",
+        "ns-postgres-rag",
+        "ns-graphrag"
+      ]
+    }
+  },
+  "skills": {
+    "skill-creator": {
+      "source": "anthropics/skills",
+      "stack": "authoring",
+      "label": "Author and evaluate project-local skills"
+    },
+    "mcp-builder": {
+      "source": "anthropics/skills",
+      "stack": "agents",
+      "label": "Build MCP servers (ships scripts)"
+    },
+    "langchain-build-agent": {
+      "source": "langchain-ai/langchain-skills",
+      "stack": "agents",
+      "label": "Build LangChain/LangGraph agents"
+    },
+    "langchain-agent-monitoring": {
+      "source": "langchain-ai/langchain-skills",
+      "stack": "agents",
+      "label": "Monitor agents in production"
+    },
+    "langchain-agent-tracing": {
+      "source": "langchain-ai/langchain-skills",
+      "stack": "agents",
+      "label": "Trace agent runs"
+    },
+    "langchain-eval-engineering": {
+      "source": "langchain-ai/langchain-skills",
+      "stack": "agents",
+      "label": "Agent evaluation engineering"
+    },
+    "vitest": {
+      "source": "antfu/skills",
+      "stack": "agents",
+      "label": "Vitest reference (personal account)"
+    },
+    "llm-evaluation": {
+      "source": "wshobson/agents",
+      "stack": "agents",
+      "label": "LLM evaluation strategies (personal account)"
+    },
+    "postgresql-table-design": {
+      "source": "wshobson/agents",
+      "stack": "agents",
+      "label": "Absorbed into ns-harness references/postgres-schema-design.md",
+      "suggest": false
+    },
+    "langchain-fundamentals": {
+      "source": "langchain-ai/langchain-skills",
+      "stack": "agents",
+      "label": "Superseded upstream skill",
+      "suggest": false
+    },
+    "langgraph-persistence": {
+      "source": "langchain-ai/langchain-skills",
+      "stack": "agents",
+      "label": "Superseded upstream skill",
+      "suggest": false
+    }
+  }
+}

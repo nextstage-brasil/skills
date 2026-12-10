@@ -22,7 +22,6 @@ import { runUninstallCommand } from '../src/uninstall.js';
 import { validateDependsGraph } from '../src/validateDepends.js';
 import { listPresetAliases } from '../src/presets.js';
 import { loadCatalog } from '../src/catalog.js';
-import { listExternalPresets } from '../src/externalSkills.js';
 
 function allPresetIds() {
   const aliases = listPresetAliases().map((entry) => entry.id);
@@ -32,12 +31,6 @@ function allPresetIds() {
     if (!seen.has(id)) {
       seen.add(id);
       extra.push(id);
-    }
-  }
-  for (const preset of listExternalPresets()) {
-    if (!seen.has(preset.id)) {
-      seen.add(preset.id);
-      extra.push(preset.id);
     }
   }
   return [...aliases, ...extra];
@@ -65,7 +58,7 @@ Usage:
 
 Options:
   --dir <path>           Target project directory (default: current)
-  --preset <name>        Preset from presets/index.json (+ legacy brownfield, external presets)
+  --preset <name>        Preset from presets/index.json (+ legacy brownfield)
   --skill <name>         Install skill + catalog depends (repeatable). Empty depends = that skill only
   --all                  Install every skill in the catalog
   --global, -g           Install skills globally (passed to skills CLI)

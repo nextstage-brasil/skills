@@ -8,6 +8,7 @@ export function buildPostInstallNotes({
   projectRoot: _projectRoot,
   scaffoldRan = true,
   noScaffold = false,
+  thirdPartySuggestions = [],
 }) {
   const lines = [];
   const hasPrepare = installedSkills.includes('ns-harness');
@@ -57,8 +58,9 @@ export function buildPostInstallNotes({
   lines.push('    npx @nextstage-brasil/harness --skill ns-frontend-design --skill ns-docs-writer --skill ns-best-practices --no-scaffold -y');
   lines.push('');
   lines.push('  Project-local skills (author in .agents/skills/):');
-  lines.push('    npx skills add https://github.com/anthropics/skills --skill skill-creator -y');
-  lines.push('    (or --preset full installs skill-creator automatically)');
+  lines.push('    See ns-harness → references/project-skill-authoring.md');
+  lines.push('');
+  lines.push(...formatThirdPartySuggestions(thirdPartySuggestions));
   lines.push('────────────────────────────────');
   lines.push('Extras');
   lines.push('');
@@ -73,4 +75,21 @@ export function buildPostInstallNotes({
   }
 
   return lines.join('\n');
+}
+
+/**
+ * Third-party skills are never installed by the harness. List them so a human
+ * can review the source first and install only what they trust.
+ */
+function formatThirdPartySuggestions(suggestions) {
+  if (suggestions.length === 0) return [];
+  const lines = [
+    '  Optional third-party skills (NOT installed — review source before installing):',
+    '    Unpinned upstream content runs with your agent\'s permissions.',
+  ];
+  for (const skill of suggestions) {
+    lines.push(`    - ${skill.id} (${skill.source}) — ${skill.label}`);
+  }
+  lines.push('    Install after review: npx skills add <source>@<commit-sha> --skill <id>');
+  return lines;
 }

@@ -30,7 +30,7 @@ export function retiredReplacement(name) {
   return loadRetiredSkills()[name] ?? null;
 }
 
-function removePath(path) {
+export function removePath(path) {
   if (!existsSync(path)) return false;
   const stat = lstatSync(path);
   if (stat.isSymbolicLink()) {
@@ -45,7 +45,7 @@ function removePath(path) {
   return true;
 }
 
-function adapterDirs(projectRoot, agents) {
+export function adapterDirs(projectRoot, agents) {
   const dirs = [];
   if (agents.includes('cursor')) {
     dirs.push(join(projectRoot, '.cursor', 'skills'));
