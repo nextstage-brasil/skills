@@ -14,7 +14,7 @@ from pathlib import Path, PurePosixPath
 
 # Skill version (SKILL.md metadata.version; sync test). run.json `skill_version` = the version that created the
 # run: fields added by a version are required only in runs that record it (older run dirs stay resumable).
-SKILL_VERSION = "0.11.0"
+SKILL_VERSION = "0.12.0"
 _VERSION = re.compile(r"^([0-9]+)\.([0-9]+)\.([0-9]+)$")
 
 # Resource ids are interpolated into commands (docker, git, stack tools): the
@@ -65,6 +65,22 @@ def version_tuple(version: object) -> tuple[int, int, int] | None:
     """(major, minor, patch) of a MAJOR.MINOR.PATCH string; None for anything else (absent = pre-0.7.0 run)."""
     match = _VERSION.match(version) if isinstance(version, str) else None
     return tuple(int(part) for part in match.groups()) if match else None
+
+
+def run_dir_file(run_dir: Path, relative: str, label: str) -> Path:
+    """File the agent saved inside the run dir: relative, no `..`, no symlink on the way (Rejected), present
+    (InvalidInput otherwise)."""
+    parts = PurePosixPath(relative)
+    if parts.is_absolute() or ".." in parts.parts or "\\" in relative:
+        raise Rejected(f"{label} {relative} must be a path inside the run dir")
+    target = run_dir
+    for part in parts.parts:
+        target = target / part
+        if target.is_symlink():
+            raise Rejected(f"{label} {relative} goes through a symlink (refused)")
+    if not target.is_file():
+        raise InvalidInput(f"{label} {relative}: file not found")
+    return target
 
 
 def created_since(run: object, version: str) -> bool:

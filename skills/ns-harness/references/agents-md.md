@@ -35,7 +35,8 @@ Produce **project entry document** for coding agents: `AGENTS.md` from installed
 | After `harness init` (CLI ran `agents-md`) | **Refine** — don't duplicate CLI baseline |
 | Brownfield / monorepo / README conventions | **Generate** or **refresh** |
 | Hand-edited `AGENTS.md` + AI merge | **Refresh** preserving custom sections |
-| Skill list from disk only | `npx @nextstage-brasil/harness agents-md` — no AI |
+| Skill list from disk only | `npx @nextstage-brasil/harness agents-md` — no AI; `--force` overwrites existing `AGENTS.md` |
+| `init` / `update` warn: `AGENTS.md` lacks `ns-qa-homologation` routing | **Refresh** (or `agents-md --force`) — old file sends "homologate <URL>" to dev flow |
 
 ## Workflow
 
@@ -55,7 +56,7 @@ Session boot; note `.nextstage-harness/`. **Create** vs **refresh**; read existi
 
 - **First action** — obey `AGENTS.md` (no tool-Read), then `agents.local.md` when present (case-insensitive), then GitLab MCP from project notes.
 - **How to start** — Planning / Implementation / Ad-hoc table with skill entry points.
-- **Implementation routing** — priority 1–5 from `code-skill-routing.md`; link `ns-harness` for handoffs. `ns-qa-homologation` installed → row 0 (homologation keyword + issue URL/IID) + one-line QA note.
+- **Implementation routing** — priority 1–5 from `code-skill-routing.md`; link `ns-harness` for handoffs. `ns-qa-homologation` installed → row 0 (homologation keyword + issue URL/IID) + one-line QA note (incl. `qa-agent` `PAUSED` relay).
 - **Hard stops / FORBIDDEN** — no invented personas; no skip architecture-rules; ISSUE_URL → gitlab-issue (exception: homologation keyword + URL → `ns-qa-homologation`, only when installed); no speculative version folders.
 - **Engineering guardrails** — Ask before (deps, abstractions, schema/contract, CI/infra, cross-package moves); Never (secrets in VCS; default-tier live/LLM; weaken/skip tests; unjustified type escapes); library API wins over drifted docs — report drift.
 - **Local overrides** — `agents.local.md` (case-insensitive) after `AGENTS.md`; mark present/absent in Layout; never inline.

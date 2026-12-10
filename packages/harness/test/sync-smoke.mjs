@@ -9,6 +9,8 @@ import { syncSkills } from '../src/syncSkills.js';
 import { syncDockerignore, buildDockerignoreBlock } from '../src/syncDockerignore.js';
 import { syncGitignore, buildGitignoreBlock } from '../src/syncGitignore.js';
 import { generateAgentsMd } from '../src/generateAgentsMd.js';
+import { AGENTS_MD_REFRESH_COMMAND, qaRoutingWarning } from '../src/qaRoutingCheck.js';
+import { skillInstallWarnings } from '../src/skillInstallWarnings.js';
 import { pruneRetiredSkills, assessPruneRetiredSkills } from '../src/pruneRetiredSkills.js';
 import { migrateRetiredSkillRefs } from '../src/migrateRetiredSkillRefs.js';
 import { pruneRemovedExternals, thirdPartySuggestions } from '../src/thirdPartySkills.js';
@@ -1199,6 +1201,38 @@ Should not land in canonical.
         buildSubagentBody({ name: 'coder-agent', skill: 'ns-coder' }).includes('AGENTS.md'),
         'buildSubagentBody should mention AGENTS.md',
       );
+      assert(
+        agentsContent.includes('`PAUSED: <reason> <path>`') && agentsContent.includes("human's literal reply"),
+        'AGENTS.md QA note must tell the parent session how to relay qa-agent pauses',
+      );
+
+      // qa-agent bridge mode: pause relay steps in the body; older unedited body upgraded, edited body kept
+      const qaCanonical = join(subagentsDir, '.nextstage-harness', 'agents', 'qa-agent.md');
+      const qaEntry = { name: 'qa-agent', skill: 'ns-qa-homologation' };
+      const qaBody = readFileSync(qaCanonical, 'utf8');
+      assert(
+        qaBody.includes('PAUSED: <reason> <path>') && qaBody.includes('Never answer for the human'),
+        'qa-agent canonical body must carry the bridge-mode pause rules',
+      );
+      assert(
+        !buildSubagentBody({ name: 'coder-agent', skill: 'ns-coder' }).includes('PAUSED'),
+        'bridge-mode steps belong to qa-agent only',
+      );
+      assert(
+        !buildSubagentBody({ name: 'qa-agent', skill: 'ns-coder' }).includes('PAUSED'),
+        'a qa-agent remapped to another skill gets no QA bridge steps',
+      );
+      writeFileSync(qaCanonical, buildSubagentBody(qaEntry, { legacy: true }), 'utf8');
+      syncSubagents(subagentsDir, { agents: ['cursor', 'claude-code'] });
+      assert(readFileSync(qaCanonical, 'utf8') === qaBody, 'unedited older qa-agent body must be upgraded on sync');
+      assert(
+        readFileSync(join(subagentsDir, '.claude', 'agents', 'qa-agent.md'), 'utf8').includes('PAUSED: <reason> <path>'),
+        'qa-agent adapter must carry the upgraded body',
+      );
+      const editedQa = `${buildSubagentBody(qaEntry, { legacy: true })}4. Team rule: ask in Slack.\n`;
+      writeFileSync(qaCanonical, editedQa, 'utf8');
+      syncSubagents(subagentsDir, { agents: ['cursor', 'claude-code'] });
+      assert(readFileSync(qaCanonical, 'utf8') === editedQa, 'hand-edited qa-agent body must be kept');
     } finally {
       rmSync(subagentsDir, { recursive: true, force: true });
     }
@@ -1227,6 +1261,52 @@ Should not land in canonical.
     } finally {
       rmSync(noQaDir, { recursive: true, force: true });
     }
+
+    // Existing project adds ns-qa-homologation: AGENTS.md kept, routing gap warned, refresh needs --force
+    const qaRoutingDir = mkdtempSync(join(tmpdir(), 'harness-qa-routing-'));
+    try {
+      const qaSkillDir = join(qaRoutingDir, AGENTS_HOME, 'skills', 'ns-qa-homologation');
+      assert(qaRoutingWarning(qaRoutingDir) === null, 'no routing warning without ns-qa-homologation');
+      mkdirSync(qaSkillDir, { recursive: true });
+      writeFileSync(join(qaSkillDir, 'SKILL.md'), '# stub\n', 'utf8');
+      assert(qaRoutingWarning(qaRoutingDir) === null, 'no routing warning before AGENTS.md exists (init writes it)');
+      writeFileSync(join(qaRoutingDir, 'AGENTS.md'), '# Old agents\n\nGitLab `ISSUE_URL` → `ns-execution-gitlab-issue`.\n', 'utf8');
+      const gap = qaRoutingWarning(qaRoutingDir);
+      assert(
+        gap?.includes('ns-qa-homologation') && gap.includes(AGENTS_MD_REFRESH_COMMAND),
+        'old AGENTS.md without QA routing must warn with the --force refresh command',
+      );
+      assert(
+        generateAgentsMd(qaRoutingDir, { force: false, agents: ['cursor'] }).skipped,
+        'agents-md without --force keeps the existing AGENTS.md',
+      );
+      generateAgentsMd(qaRoutingDir, { force: true, agents: ['cursor'] });
+      const refreshed = readFileSync(join(qaRoutingDir, 'AGENTS.md'), 'utf8');
+      assert(qaRoutingWarning(qaRoutingDir) === null, 'regenerated AGENTS.md carries the QA routing');
+      assert(
+        refreshed.includes(`Refresh this file: \`${AGENTS_MD_REFRESH_COMMAND}\``),
+        'AGENTS.md refresh line must include --force (plain agents-md never overwrites)',
+      );
+    } finally {
+      rmSync(qaRoutingDir, { recursive: true, force: true });
+    }
+
+    assert(
+      skillInstallWarnings(['ns-coder', 'ns-qa-homologation']).some((line) => line.includes('Python 3.9+'))
+      && skillInstallWarnings(['ns-coder']).length === 0,
+      'Python requirement belongs to ns-qa-homologation, not to a preset',
+    );
+    const qaSkillDry = runCli(['--dry-run', '--yes', '--skill', 'ns-qa-homologation'], harnessRoot);
+    assert(qaSkillDry.status === 0, `--skill ns-qa-homologation dry run should pass: ${qaSkillDry.stderr}`);
+    assert(
+      qaSkillDry.stdout.includes('Python 3.9+'),
+      '--skill ns-qa-homologation must warn about Python 3.9+ (not only --preset qa)',
+    );
+    const qaPresetDry = runCli(['--dry-run', '--yes', '--preset', 'qa'], harnessRoot);
+    assert(
+      qaPresetDry.stdout.split('Python 3.9+').length === 2,
+      '--preset qa must warn about Python 3.9+ exactly once',
+    );
 
     const listOut = runCli(['list'], harnessRoot);
     assert(listOut.status === 0, `list should pass: ${listOut.stderr}${listOut.stdout}`);

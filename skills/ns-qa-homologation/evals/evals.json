@@ -111,6 +111,17 @@
         "run.json pins env_cache_sha256; Q5 uses qa_env_auto.py and --check-env on every output",
         "Fixed host port and container_name are isolated by the run override; resources embed qa-<run_id>"
       ]
+    },
+    {
+      "id": 10,
+      "prompt": "homologar acme/shop#482 again: QA rejected it last week, the dev fixed it on another machine and delivered (MR !77 head 9f3c2a1). This checkout has no docs/qa/handoff folder. The dev issue shows Status: Done, the QA issue acme/shop-qa#31 shows Status: Homologation rejected. Profile: separate_project, template status keys, dev_result set (homologated -> status_homologated, homologation_rejected -> status_backlog), L2.",
+      "expected_output": "Q1 saves the dev issue comments to issue-comments.json and runs qa_run.py handoff: no local file, so the latest comment whose first line is <!-- ns-dev:handoff;commit=9f3c2a1 --> is the source, fresh: true, its AC ids reused at Q2 (scope still from the issue). qa_run.py status-guard --dev-status 'Status: Done' --qa-status 'Status: Homologation rejected' decides set on both sides (status_done is in dev_from, status_homologation_rejected in qa_from); the agent applies only the apply[] writes. Q1 passes with status-guard.json and handoff.json. At Q9 the preview shows the QA Status row and the Dev issue / Dev current status / Dev status rows; after approval, status-check --side qa and --side dev each run before their set_issue_status.",
+      "files": [],
+      "expectations": [
+        "Handoff comes from the marked internal comment, fresh against the pinned MR head; never reported as none",
+        "Status guard sets both issues to their *_running state; nothing is moved by hand",
+        "Dev issue result status appears in the preview and is set only after status-check --side dev"
+      ]
     }
   ]
 }

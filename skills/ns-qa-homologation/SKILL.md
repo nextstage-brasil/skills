@@ -4,7 +4,7 @@ description: "(NS) Acceptance homologation (QA) of a delivered GitLab issue: pro
 license: Apache-2.0
 metadata:
   author: nextstage-brasil
-  version: "0.11.0"
+  version: "0.12.0"
 depends:
   - ns-harness
   - ns-e2e-tests
@@ -16,15 +16,15 @@ depends:
 
 Acceptance homologation of a **delivered** issue against the running system. Phases Q0–Q10, state on disk, project values only in QA profile. Evaluates product, not code: `ns-judge` proves diff vs ACs; this skill homologates behavior. Verdict scale (4 levels + confidence) + homologation score belong here only — `ns-judge` "no second rubric" rule stays inside `ns-judge`. Ledger consistency stays binary (`qa_gate.py` exit 0 or reject).
 
-## Implementation status (v0.11.0)
+## Implementation status (v0.12.0)
 
-Delivered: every phase Q0–Q10 at its level (L0 plan + local report; L1 status sync, env, execution, verdict, judge, cleanup; L2 publication; L3 automation), routing row 0 (keyword), `qa-agent` bridge, dev → QA handoff (`qa-handoff.md`), `provider: auto` env discovery + local cache.
+Delivered: every phase Q0–Q10 at its level (L0 plan + local report; L1 status sync, env, execution, verdict, judge, cleanup; L2 publication; L3 automation), routing row 0 (keyword), `qa-agent` bridge (bridge mode pauses), dev → QA handoff (local file or `ns-dev:handoff` comment), dev ↔ QA status cycle (`references/status-cycle.md`), `provider: auto` env discovery + local cache.
 
 **Caps:** `environment.provider: none` runs as **L0**; `# inferred` field → ≤ L1; `provider: auto` cache not yet validated by a healthy run → ≤ L1 (`references/env-discovery.md`). `qa_gate.py --check-profile` returns `autonomy_effective` + `autonomy_caps`; report §1 states declared vs effective + reasons. Never run a phase outside the effective level.
 
 ## Routing
 
-Explicit invocation only — no automatic URL routing. Entry = priority 0 keyword ("homologate" / "homologar" / "acceptance QA") or **`/ns-qa-homologation <ISSUE_URL or IID>`**. Keyword + URL ≠ bare `ISSUE_URL` — keyword wins. Bare `ISSUE_URL` → `ns-execution-gitlab-issue`. Runs in-session; `qa-agent` bridge only when asked by name. Dev flow leaves `qa-handoff.md`, never starts QA. Triggers: `references/entry-triggers.md`.
+Explicit invocation only — no automatic URL routing. Entry = priority 0 keyword ("homologate" / "homologar" / "acceptance QA") or **`/ns-qa-homologation <ISSUE_URL or IID>`**. Keyword + URL ≠ bare `ISSUE_URL` — keyword wins. Bare `ISSUE_URL` → `ns-execution-gitlab-issue`. Runs in-session; `qa-agent` bridge only when asked by name (Bridge mode below). Dev flow leaves `qa-handoff.md` + `ns-dev:handoff` comment, never starts QA. Triggers: `references/entry-triggers.md`.
 
 | Need | Target |
 | ---- | ------ |
@@ -64,7 +64,7 @@ Never: close issue · log time · merge · push base/protected branch · `--forc
 | Phase | Output | Exit gate | Level |
 | ----- | ------ | --------- | ----- |
 | Q0 Boot | `run.json` | python3 present; profile valid (`--check-profile` exit 0); GitLab MCP reachable | all |
-| Q1 Intake | `intake.md`, `issue-lines.json` | dev issue resolved; MR found or absence declared, pinned in `run.json` `mr`; `qa_issue_lines.py` run on saved description; status guard (≥L1: applied, every side `*_running`; L0: recorded) | all |
+| Q1 Intake | `intake.md`, `issue-lines.json`, `handoff.json`, `status-guard.json` | dev issue resolved; MR found or absence declared, pinned in `run.json` `mr`; `qa_issue_lines.py` run on saved description; handoff looked up; status guard (`status-cycle.md`; ≥L1: applied, every side `*_running`; L0: recorded) | all |
 | Q2 Criteria | `acceptance.yml` | every AC `source: issue\|derived`; derived/ambiguous carry `assumption` | all |
 | Q3 Impact | `impact.md`, `diff-plan.json` | every area linked to ≥1 scenario (checked at Q4) | all |
 | Q4 Plan | `plan.yml` | `--check-plan` exit 0 (coverage, minimum types, risk order, every issue line → AC or `excluded_lines`) | all |
@@ -100,9 +100,13 @@ Detail + `run.json` records: `references/failure-triage.md`.
 - **Checkpoint** every `execution.budget.checkpoint_min`: near it start no long step; at it finish in-flight cycle, pause + ask; wait indefinitely, delete nothing. "continue" → next window; "stop" → unrun = `not_run`, never `pass`; run incomplete.
 - **Stall** (any time): failure outside triage classes, repeat without change, unexpected tool/MCP/env answer, unresolvable ambiguity, step outside profile/invariants → stop + ask: phase, what was tried, what is needed. Foreseen failures follow caps without asking.
 
+## Bridge mode (`qa-agent`)
+
+Run as subagent = no human channel. Any pause (`qa_run.py next` action `wait`; Q0 profile exit 3 before `run.json`): record it (`run.json` `pauses[]`; Q0: profile errors), then end the turn with final line `PAUSED: <reason> <path>` exactly as `next` prints in `bridge` (Q0: `PAUSED: profile <profile path>`). Parent session shows `<path>` verbatim (preview: whole `preview.md`) to the human, re-invokes `qa-agent` with the human's literal reply → record it as `answer` + `answer_text`. Never infer an answer (`approve`, `continue`, `publish_anyway`, `publish_with_status`) from request text ("homologate and publish") or from the parent's paraphrase; unclear reply → ask again (`PAUSED` again).
+
 ## Approval before publish (Q9)
 
-L2+ only, after all phases (incl. Q8 at L3). One `preview.md`: exact comment(s) with marker, attachments (file → scenario → AC, sha256, local folder), target status, target issue + project. Approve → publish exactly the approved file (payload parsed from it, hash-bound). Adjust → new preview, new hash. Do not publish → end incomplete, keep all. Waiting = indefinite; nothing published, changed, deleted meanwhile. Approval of the preview naming the project = MCP project confirmation. Q1 status sync + Q8 MR stay automatic.
+L2+ only, after all phases (incl. Q8 at L3). One `preview.md`: exact comment(s) with marker, attachments (file → scenario → AC, sha256, local folder), target status, target issue + project. Approve → publish exactly the approved file (payload parsed from it, hash-bound). Answer = the human's reply verbatim (`approval --answer-text`; resolved pauses carry `answer_text`, runs 0.12.0+). Adjust → new preview, new hash. Do not publish → end incomplete, keep all. Waiting = indefinite; nothing published, changed, deleted meanwhile. Approval of the preview naming the project = MCP project confirmation. Q1 status sync + Q8 MR stay automatic.
 
 ## References
 
@@ -114,6 +118,7 @@ Phase references (intake, criteria, impact, plan, environment, lanes, triage, ve
 | `references/gate-commands.md` | Every script: arguments, exit codes |
 | `references/run-directory.md` | Run dir files per phase, `run.json` content |
 | `references/profile-schema.md`, `references/profile-schema-execution.md`, `references/profile-schema-policy.md` | Profile keys, YAML subset, gate extras, autonomy |
+| `references/status-cycle.md` | Dev ↔ QA status cycle: Q1 guard, Q9 result statuses, re-homologation |
 | `references/failure-triage.md` | Any failed run; checkpoint; stall |
 | `references/entry-triggers.md` | Trigger phrases |
 | `references/env-discovery.md` | `provider: auto`: local env cache, discovery, invalidation, trust |

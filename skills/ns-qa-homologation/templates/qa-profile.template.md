@@ -29,14 +29,17 @@ tracker:
     link_relation: "Related to"
   # ignore_authors: ["<bot-username>"]   # optional: comment authors skipped at intake
   status_source: docs/context/gitlab-sync-config.md
-  status_sync:                    # gitlab-sync-config KEYS, never label names
-    dev_from: status_ready_for_homologation
+  status_sync:                    # gitlab-sync-config KEYS, never label names; *_from = one key or a list
+    dev_from: [status_ready_for_homologation, status_done]   # dev issue states a homologation may start from (the dev flow ends in status_done)
     dev_running: status_in_homologation
-    qa_from: status_backlog
+    qa_from: [status_backlog, status_homologation_rejected]  # rejected = re-homologation after a fix
     qa_running: status_in_progress
-  status_result:
+  status_result:                  # QA issue status after Q9
     homologated: status_homologated
     homologation_rejected: status_homologation_rejected
+  # dev_result:                   # optional: dev issue status after Q9 (unset = dev issue stays in dev_running)
+  #   homologated: status_homologated
+  #   homologation_rejected: status_backlog   # a state the dev flow starts from again
   mr_edit: none                   # glab | none
   comment_visibility: internal    # internal | public (public = every issue reader, customers included)
   attachments: { max_per_comment: 10 }
@@ -61,7 +64,7 @@ auth:
 
 execution:
   runner: <cypress | playwright | none>
-  e2e_root: <in-repo e2e dir or external e2e repo path>   # monorepo: e.g. e2e-tests (subdirectory of the product repo)
+  e2e_root: <in-repo e2e dir or external e2e repo path>   # monorepo: e.g. tests-e2e (subdirectory of the product repo)
   e2e_authoring: auto             # auto | repo-local | ns-e2e-tests
   e2e_git:                        # required at L3 (Q8 automation MR)
     base_branch: <e2e-base-branch>

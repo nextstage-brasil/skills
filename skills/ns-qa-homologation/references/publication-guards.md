@@ -22,19 +22,19 @@ Both answers L2+ only (`below_min_score` pause). Latest answer wins; new answer 
 
 ## Result status guard (`status-check`)
 
-Issue status may change during the run (person, newer run). Result status overwrites only `qa_running`.
+Issue status may change during the run (person, newer run). Result status overwrites only the side's `*_running`: QA issue `qa_running` (`--side qa`, default), dev issue `dev_running` (`--side dev`, profile sets `tracker.dev_result`).
 
 1. Run created by 0.8.0+ and preview names a status → `preview --current-status <label read from target>`; preview row `Current status` shows `current → new` for the human.
 2. After every comment part posted: read target status label again + every `ns-qa:run=` marker on target comments.
-3. `qa_publish_plan.py status-check --run-dir … --profile … --current-status <label> [--seen-run <run_id>]...` → `{set_status, reason, status}`; records `run.json` `publication.status_guard {current, decision set|skipped, reason, preview_sha256, at}`.
+3. `qa_publish_plan.py status-check --run-dir … --profile … --side qa|dev --current-status <label> [--seen-run <run_id>]...` → `{side, set_status, reason, status}`; records `run.json` `publication.status_guard` (qa) / `dev_status_guard` (dev) `{current, decision set|skipped, reason, preview_sha256, at}`.
 4. `set_status: true` → `set_issue_status`. `false` → no status call; reason in chat; comment stays.
 
 | Decision | When |
 | -------- | ---- |
-| `skipped` | `tracker.status_sync.qa_running` label unknown; current ≠ `qa_running` label (changed since Q1); `--seen-run` id of same dev issue with later timestamp |
-| `set` | current = `qa_running` and no newer run |
+| `skipped` | side's `*_running` label unknown; current ≠ that label (changed since Q1); `--seen-run` id of same dev issue with later timestamp |
+| `set` | current = side's `*_running` and no newer run |
 
-`record --state published` with preview status, run 0.8.0+, no `status-check` on this approved preview → refused. `publish.json` `status_applied` = guard decision.
+`record --state published` with a side's preview status, no `status-check` of that side on this approved preview → refused (qa: runs 0.8.0+; dev: always). `publish.json` `status_applied` / `dev_status_applied` = guard decisions.
 
 ## Partial publication
 

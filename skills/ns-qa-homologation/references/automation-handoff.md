@@ -10,7 +10,7 @@ All subcommands: `--run-dir <run_dir> --profile docs/context/qa-profile.md [--re
 | - | ---------- | ---------- |
 | 1 | `plan [--title "<dev issue title>"]` | Skip → `qa_run.py phase --set Q8 --state skipped --note <reason>` → Q9. Else run `argv` (fetch base, `switch -c` branch from `<remote>/<base>`) |
 | 2 | Author specs (below) in run-owned E2E worktree | — |
-| 3 | `specs --spec <path>...` (relative to worktree; in-repo layout: under `<e2e_root>/`, e.g. `e2e-tests/cypress/e2e/x.cy.js`): every new/changed file (specs + helpers, commands, support registration) | Re-run after any edit: new spec set, stability restarts |
+| 3 | `specs --spec <path>...` (relative to worktree; in-repo layout: under `<e2e_root>/`, e.g. `tests-e2e/cypress/e2e/x.cy.js`): every new/changed file (specs + helpers, commands, support registration) | Re-run after any edit: new spec set, stability restarts |
 | 4 | `qa_runner.py command --phase Q8 --spec <spec>...` → run argv (console → printed `log`) → `record-run --junit automation/run-<k>/` (`runner-rounds.md`) | Repeat until `stability.stable`; each report must differ in content (comments/whitespace ignored) |
 | 5 | `lint_e2e_antipatterns.py` + reviewer (below); `record-review --verdict <V> --score <S>` | Rejected → fix → step 3 |
 | 6 | `commit --subject "<text in commit_language>"` | Run `argv` (`add`, `commit -- <specs>`) |

@@ -20,11 +20,12 @@ PUBLISH_WITH_STATUS = "publish_with_status"  # below_min_score: publish the comm
 RELEASE_ANSWERS = (PUBLISH_ANYWAY, PUBLISH_WITH_STATUS)  # below_min_score answers that let Q7b pass (L2+ only)
 
 _LEVELS = ("L0", "L1", "L2", "L3")
+PREVIEW_REASON = "preview_approval"  # Q9 pause: the human answers the exact preview.md
 _ANSWERS_BY_REASON = {
     "checkpoint": frozenset({"continue", "stop"}),
     "stall": frozenset({"continue", "stop"}),
     "below_min_score": frozenset({"continue", "stop", *RELEASE_ANSWERS}),
-    "preview_approval": frozenset({"approve", "adjust", "do_not_publish"}),
+    PREVIEW_REASON: frozenset({"approve", "adjust", "do_not_publish"}),
 }
 _PUBLISHING_LEVELS = ("L2", "L3")
 _OFFLINE = "offline"
@@ -33,6 +34,7 @@ _NO_UPLOAD = "none"
 RUN_OWNED_PROVIDERS = ("script", "auto")  # providers whose qa-env (own script or qa_env_auto.py) creates resources
 AUTO_PROVIDER = "auto"
 ENV_CACHE_SINCE = "0.11.0"  # provider auto runs pin env_cache_sha256 from this version
+ANSWER_TEXT_SINCE = "0.12.0"  # resolved pauses carry the human's reply verbatim from this version
 _KINDS_BY_VIA = {
     "agent": frozenset({"worktree", "evidence_dir"}),
     "qa-env": frozenset({"container", "volume", "database", "image", "worktree"}),
@@ -122,6 +124,11 @@ def _pause_consistency(run: dict) -> list[str]:
             errors.append(f"/pauses/{index}: resolved_at and answer must be set together")
         if pause["answer"] is not None and pause["answer"] not in _ANSWERS_BY_REASON[pause["reason"]]:
             errors.append(f"/pauses/{index}: answer {pause['answer']} not valid for reason {pause['reason']}")
+    if created_since(run, ANSWER_TEXT_SINCE):
+        errors.extend(f"/pauses/{index}: resolved pause needs answer_text (the human's reply, verbatim; never "
+                      "inferred from the request)"
+                      for index, pause in enumerate(run["pauses"])
+                      if pause["answer"] is not None and "answer_text" not in pause)
     open_count = sum(1 for pause in run["pauses"] if pause["resolved_at"] is None)
     if open_count > 1:
         errors.append(f"/pauses: {open_count} open pauses; at most one wait at a time")
@@ -183,7 +190,7 @@ def _publication(run: dict) -> dict:
 def _approval_pauses(run: dict) -> list[str]:
     """k-th approval = k-th answered preview_approval pause (same answer)."""
     answers = [pause["answer"] for pause in run["pauses"]
-               if pause["reason"] == "preview_approval" and pause["answer"] is not None]
+               if pause["reason"] == PREVIEW_REASON and pause["answer"] is not None]
     approvals = _publication(run)["approvals"]
     if len(approvals) != len(answers):
         return [f"/publication/approvals: {len(approvals)} approval(s) but {len(answers)} answered "

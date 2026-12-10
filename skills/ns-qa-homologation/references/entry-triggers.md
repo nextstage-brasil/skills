@@ -4,7 +4,7 @@ Skill: `ns-qa-homologation`. **No automatic routing**: never URL-driven. Host ta
 
 ## Routing rule
 
-Homologation keyword + issue URL/IID ≠ bare `ISSUE_URL`: **keyword wins** (priority 0). Bare `ISSUE_URL` without keyword → `ns-execution-gitlab-issue` (priority 1). Generated consumer `AGENTS.md` carries the same exception on its `ISSUE_URL` hard stop when this skill is installed. Dev delivery never starts homologation; it only leaves `qa-handoff.md` (`ns-execution-gitlab-issue` Phase 5). Runs in-session; bridge `qa-agent` only when asked by name.
+Homologation keyword + issue URL/IID ≠ bare `ISSUE_URL`: **keyword wins** (priority 0). Bare `ISSUE_URL` without keyword → `ns-execution-gitlab-issue` (priority 1). Generated consumer `AGENTS.md` carries the same exception on its `ISSUE_URL` hard stop when this skill is installed. Dev delivery never starts homologation; it only leaves `qa-handoff.md` + its internal `ns-dev:handoff` comment (`ns-execution-gitlab-issue` Phase 5). Runs in-session; bridge `qa-agent` only when asked by name.
 
 ## Use when
 

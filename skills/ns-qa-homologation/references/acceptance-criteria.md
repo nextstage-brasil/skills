@@ -12,7 +12,7 @@ Issue = source of truth. Dev handoff never widens or narrows scope alone.
 | 2 | Human comments amending scope (intake) — later comment wins; cite it | `issue` |
 | 3 | Version requirements when issue maps to a version: `docs/versions/<version_san>/sdd/requirements.md` `#### Acceptance criteria:` | `issue` |
 | 4 | AC synthesis of `ns-execution-gitlab-issue` (`--ac-file`: checkbox lines under `#### Acceptance criteria:`) | `issue` |
-| 5 | `qa-handoff.md` from dev flow (intake `Dev handoff`; `stale` still usable) — reuse its `AC-n` id when text matches an AC from 1–4; verify steps = hints only; criticality suffix = hint, QA may re-rate | as matched AC; handoff-only AC → `derived` (`assumption`: from dev handoff) |
+| 5 | Dev handoff `<run_dir>/dev-handoff.md` (Q1 `handoff.json`: local file or `ns-dev:handoff` comment; `stale` still usable) — reuse its `AC-n` id when text matches an AC from 1–4; verify steps = hints only; criticality suffix = hint, QA may re-rate | as matched AC; handoff-only AC → `derived` (`assumption`: from dev handoff) |
 | 6 | Issue intent + MR diff + bug "expected vs actual" when 1–5 silent | `derived` |
 
 Same behavior in two sources → one AC; `origin` cites both.

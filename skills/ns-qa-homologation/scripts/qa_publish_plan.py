@@ -6,15 +6,20 @@ answer in run.json, hands the agent the publish payload parsed back from the
 approved preview, and records the outcome (references/publication.md).
 
 Usage (every subcommand: --run-dir RUN_DIR --profile PROFILE_MD [--repo .]):
-  qa_publish_plan.py preview [--current-status LABEL] [--not-uploaded PATH]...
+  qa_publish_plan.py preview [--current-status LABEL] [--dev-current-status LABEL] [--not-uploaded PATH]...
                                               write preview.md, open the preview_approval pause
                                               (--current-status: QA issue status read before; required when the
-                                              preview names a status; --not-uploaded: files whose upload failed)
-  qa_publish_plan.py approval --answer A      A = approve | adjust | do_not_publish
+                                              preview names a status; --dev-current-status: same for the dev issue
+                                              when tracker.dev_result names one; --not-uploaded: files whose upload
+                                              failed)
+  qa_publish_plan.py approval --answer A [--answer-text TEXT]
+                                              A = approve | adjust | do_not_publish; TEXT = the human's reply
+                                              verbatim (required for runs created by 0.12.0+)
   qa_publish_plan.py payload [--offline]      print the payload (--offline: also publish-payload.md)
-  qa_publish_plan.py status-check --current-status LABEL [--seen-run RUN_ID]...
-                                              right before set_issue_status: set only over qa_running and with no
-                                              newer run marker on the issue; records run.json publication.status_guard
+  qa_publish_plan.py status-check --current-status LABEL [--side qa|dev] [--seen-run RUN_ID]...
+                                              right before set_issue_status: set only over the side's *_running and
+                                              with no newer run marker on the issue; records run.json
+                                              publication.status_guard (qa) / dev_status_guard (dev)
   qa_publish_plan.py record --state S [--published-part N]... [--not-uploaded PATH]... [--note-id ID]...
                                               S = published | partial (add_issue_comment failed after part N) |
                                               offline; writes publish.json + run.json outcome
@@ -48,6 +53,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from qa_artifacts import (  # noqa: E402
     JUDGMENT_FILE,
     LEDGER_FILE,
+    PREVIEW_FILE,
     RUN_FILE,
     TEMPLATES,
     VERDICT_FILE,
@@ -79,6 +85,7 @@ from qa_policy import QaPolicy, load_policy  # noqa: E402
 from qa_profile_rules import status_labels  # noqa: E402
 from qa_publish_rules import (  # noqa: E402
     MARKER_PREFIX,
+    DevStatus,
     PreviewFormatError,
     PublicationPlan,
     balance_problems,
@@ -86,6 +93,7 @@ from qa_publish_rules import (  # noqa: E402
     body_sha256,
     captures_of,
     comment_bodies,
+    dev_status_change,
     intro_lines,
     parse_preview,
     published_part_problems,
@@ -98,7 +106,14 @@ from qa_publish_rules import (  # noqa: E402
 )
 from qa_report import load_report_inputs  # noqa: E402
 from qa_report_rules import check as check_report  # noqa: E402
-from qa_run_rules import PUBLISH_ANYWAY, PUBLISH_WITH_STATUS, RELEASE_ANSWERS, check_run  # noqa: E402
+from qa_run_rules import (  # noqa: E402
+    ANSWER_TEXT_SINCE,
+    PUBLISH_ANYWAY,
+    PREVIEW_REASON,
+    PUBLISH_WITH_STATUS,
+    RELEASE_ANSWERS,
+    check_run,
+)
 from qa_schema_lite import SchemaLiteError, load_schema  # noqa: E402
 from qa_summary import Summary  # noqa: E402
 from qa_verdict_rules import VERDICTS, evaluate  # noqa: E402
@@ -106,14 +121,12 @@ from qa_verdict_rules import VERDICTS, evaluate  # noqa: E402
 EXIT_OK = 0
 EXIT_REJECTED = 2
 EXIT_INVALID = 3
-PREVIEW_FILE = "preview.md"
 REPORT_FILE = "report.md"
 PAYLOAD_MD_FILE = "publish-payload.md"
 PUBLISH_FILE = "publish.json"
 PUBLISHING_LEVELS = ("L2", "L3")
 REQUIRED_PHASES = ("Q7", "Q7b")
 ANSWERS = ("approve", "adjust", "do_not_publish")
-PREVIEW_REASON = "preview_approval"
 BELOW_MIN_REASON = "below_min_score"
 RENDERED_REPORT_SINCE = "0.7.0"  # runs created by this version or later publish the rendered report.md only
 STATUS_GUARD_SINCE = "0.8.0"  # runs created by this version or later record status-check before set_issue_status
@@ -208,6 +221,7 @@ class PreviewInputs:
 
     not_uploaded: tuple[str, ...] = ()
     current_status: str | None = None
+    dev_current_status: str | None = None
 
 
 def saved_inputs(run_dir: Path) -> PreviewInputs:
@@ -219,7 +233,7 @@ def saved_inputs(run_dir: Path) -> PreviewInputs:
         parsed = parse_preview(read_text(path))
     except PreviewFormatError as exc:
         raise Rejected(f"{PREVIEW_FILE} stale or edited ({exc}): regenerate (preview) and ask the human again") from exc
-    return PreviewInputs(tuple(parsed["not_uploaded"]), parsed["current_status"])
+    return PreviewInputs(tuple(parsed["not_uploaded"]), parsed["current_status"], parsed["dev_current_status"])
 
 
 def _labels(repo: Path, policy: QaPolicy) -> dict:
@@ -290,6 +304,15 @@ def _published_parts(run: dict) -> list[dict]:
     return (run.get("publication") or {}).get("published_parts", [])
 
 
+def _dev_status(run: dict, policy: QaPolicy, verdict: str, labels: dict, held: str | None,
+                current: str | None) -> DevStatus | None:
+    """Dev issue rows when the pinned profile sets tracker.dev_result (absent: preview layout unchanged)."""
+    if not policy.dev_result:
+        return None
+    change = dev_status_change(verdict, policy.dev_result, labels, policy.status_source, held)
+    return DevStatus(run["issue"]["dev"], change, current)
+
+
 def load_context(run_dir: Path, profile: Path, repo: Path, inputs: PreviewInputs) -> _Context:
     """inputs = preview: --not-uploaded / --current-status; other commands: the saved preview."""
     not_uploaded = list(inputs.not_uploaded)
@@ -312,6 +335,8 @@ def load_context(run_dir: Path, profile: Path, repo: Path, inputs: PreviewInputs
         if problems:
             raise Rejected(*problems)
     target = target_of(run["issue"])
+    labels_by_key = _labels(repo, policy)
+    held = _held_status(run, judgment)
     captures, withheld = captures_of(ledger)
     unknown = [path for path in not_uploaded if path not in {item.path for item in captures}]
     if unknown:
@@ -321,8 +346,8 @@ def load_context(run_dir: Path, profile: Path, repo: Path, inputs: PreviewInputs
     plan = PublicationPlan(
         run_id=run["run_id"],
         target=target,
-        status=status_change(target, verdict["verdict"], policy.status_result, _labels(repo, policy),
-                             policy.status_source, _held_status(run, judgment)),
+        status=status_change(target, verdict["verdict"], policy.status_result, labels_by_key,
+                             policy.status_source, held),
         evidence_folder=_evidence_folder(run),
         summary=Summary.from_results(verdict, judgment),
         visibility=policy.comment_visibility,
@@ -332,10 +357,14 @@ def load_context(run_dir: Path, profile: Path, repo: Path, inputs: PreviewInputs
         not_uploaded=kept,
         automation=automation_cell(run),
         current_status=inputs.current_status,
+        dev=_dev_status(run, policy, verdict["verdict"], labels_by_key, held, inputs.dev_current_status),
     )
     if plan.status.key and inputs.current_status is None and created_since(run, STATUS_GUARD_SINCE):
         raise Rejected("the preview names a status: pass --current-status <label read with read_issue> "
                        "(the preview shows current -> new)")
+    if plan.dev is not None and plan.dev.change.key and plan.dev.current is None:
+        raise Rejected("the preview names a dev issue status: pass --dev-current-status <dev issue label read with "
+                       "read_issue> (the preview shows current -> new)")
     report = _report_text(run_dir, run, profile, repo, policy.language)
     plan.bodies = comment_bodies(run["run_id"], target.kind, report, attachments[-1].part if attachments else 1,
                                  intro_lines(plan, labels), continued=labels.text("continued"))
@@ -373,9 +402,14 @@ def command_approval(ctx: _Context, args: argparse.Namespace) -> dict:
         ctx.require_fresh_preview()
     else:
         ctx.saved_preview()
+    if args.answer_text is None and created_since(ctx.run, ANSWER_TEXT_SINCE):
+        raise Rejected("--answer-text required: the human's reply to the shown preview, verbatim (never the request "
+                       "text; bridge mode: the parent session relays it)")
     digest = sha256_file(ctx.preview_path)
     stamp = utc_timestamp()
     pause.update(resolved_at=stamp, answer=args.answer)
+    if args.answer_text is not None:
+        pause["answer_text"] = args.answer_text
     publication = ctx.publication()
     publication["approvals"].append({"answer": args.answer, "preview_sha256": digest, "at": stamp})
     ctx.run["publication"] = publication
@@ -398,6 +432,9 @@ def _payload_markdown(payload: dict) -> str:
     status = payload["status"]
     lines += [f"Status: `{status['key']}` → `{status['label']}`" if status else f"Status: none — {payload['status_reason']}",
               ""]
+    dev = payload["dev_status"]
+    if dev:
+        lines += [f"Dev status: `{dev['issue']}` `{dev['key']}` → `{dev['label']}`", ""]
     for comment in payload["comments"]:
         files = ", ".join(f"`{item['path']}`" for item in comment["attachments"]) or "none"
         lines += [f"## Comment {comment['part']}", "", f"Attach: {files}", "", comment["body"]]
@@ -435,33 +472,56 @@ def _evidence_upload(ctx: _Context, args: argparse.Namespace) -> str:
     return "complete" if ctx.plan.attachments else "not_needed"
 
 
+@dataclass(frozen=True)
+class _Side:
+    """One issue whose result status Q9 may set: payload key, run.json guard key, the *_running it overwrites."""
+
+    name: str
+    status_key: str
+    guard_key: str
+    running: str
+    label: str
+    guard_since: str | None  # runs created before this version may skip status-check; None = always required
+
+
+_SIDES = {side.name: side for side in (
+    _Side("qa", "status", "status_guard", "qa_running", "QA issue status", STATUS_GUARD_SINCE),
+    _Side("dev", "dev_status", "dev_status_guard", "dev_running", "dev issue status", None),
+)}
+
+
 def command_status_check(ctx: _Context, args: argparse.Namespace) -> dict:
     """Guard right before set_issue_status (mirrors the Q1 guard); the decision is recorded for record."""
-    preview = ctx.require_approved()
-    payload = _payload(ctx, preview)
-    if payload["status"] is None:
-        raise Rejected(f"approved preview names no status ({payload['status_reason']}): nothing to check")
+    side = _SIDES[args.side]
+    payload = _payload(ctx, ctx.require_approved())
+    status = payload[side.status_key]
+    if status is None:
+        raise Rejected(f"approved preview names no {side.label} ({payload[side.status_key + '_reason']}): "
+                       "nothing to check")
     labels = _labels(Path(args.repo).resolve(), ctx.policy)
-    reason = status_guard(args.current_status, labels.get(ctx.policy.qa_running) if ctx.policy.qa_running else None,
-                          ctx.plan.run_id, args.seen_run)
+    running_key = getattr(ctx.policy, side.running)
+    reason = status_guard(args.current_status, labels.get(running_key) if running_key else None,
+                          ctx.plan.run_id, args.seen_run, side.running)
     guard = {"current": args.current_status, "decision": "skipped" if reason else "set",
-             "reason": reason or f"current status is qa_running; no newer run: set {payload['status']['label']}",
+             "reason": reason or f"current status is {side.running}; no newer run: set {status['label']}",
              "preview_sha256": payload["preview_sha256"], "at": utc_timestamp()}
     publication = ctx.publication()
-    publication["status_guard"] = guard
+    publication[side.guard_key] = guard
     ctx.run["publication"] = publication
     ctx.save_run()
-    return {"set_status": guard["decision"] == "set", "reason": guard["reason"], "status": payload["status"]}
+    return {"side": args.side, "set_status": guard["decision"] == "set", "reason": guard["reason"], "status": status}
 
 
-def _status_applied(ctx: _Context, payload: dict, state: str) -> bool:
-    """Published with a status: status-check must have run on this approved preview (0.8.0+ runs)."""
-    if state != "published" or payload["status"] is None:
+def _status_applied(ctx: _Context, payload: dict, state: str, side: _Side) -> bool:
+    """Published with a status: status-check of that side must have run on this approved preview (QA side: runs
+    0.8.0+; dev side: always, tracker.dev_result is newer)."""
+    if state != "published" or payload[side.status_key] is None:
         return False
-    guard = ctx.publication().get("status_guard")
+    guard = ctx.publication().get(side.guard_key)
     if guard is None or guard["preview_sha256"] != payload["preview_sha256"]:
-        if created_since(ctx.run, STATUS_GUARD_SINCE):
-            raise Rejected("the approved preview names a status: run status-check (before set_issue_status) first")
+        if side.guard_since is None or created_since(ctx.run, side.guard_since):
+            raise Rejected(f"the approved preview names a {side.label}: run status-check (before set_issue_status) "
+                           f"first (--side {side.name})")
         return True
     return guard["decision"] == "set"
 
@@ -491,7 +551,8 @@ def command_record(ctx: _Context, args: argparse.Namespace) -> dict:
     stamp = utc_timestamp()
     payload = _payload(ctx, preview)
     _record_parts(ctx, args, payload, stamp)
-    status_applied = _status_applied(ctx, payload, args.state)
+    status_applied = _status_applied(ctx, payload, args.state, _SIDES["qa"])
+    dev_status_applied = _status_applied(ctx, payload, args.state, _SIDES["dev"])
     result = {
         "run_id": ctx.plan.run_id,
         "preview_sha256": payload["preview_sha256"],
@@ -502,6 +563,8 @@ def command_record(ctx: _Context, args: argparse.Namespace) -> dict:
         "target": payload["target"],
         "status": payload["status"],
         "status_applied": status_applied,
+        "dev_status": payload["dev_status"],
+        "dev_status_applied": dev_status_applied,
         "published_parts": [item["part"] for item in ctx.publication().get("published_parts", [])],
         "at": stamp,
     }
@@ -543,12 +606,19 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
                              help="file whose upload failed (preview: exclude + report; record: must match preview)")
         if name in ("preview", "status-check"):
             sub.add_argument("--current-status", required=name == "status-check", metavar="LABEL",
-                             help="QA issue status label just read (read_issue)")
+                             help="status label just read (read_issue): QA issue; status-check: the --side issue")
+        if name == "preview":
+            sub.add_argument("--dev-current-status", metavar="LABEL",
+                             help="dev issue status label just read (read_issue); when tracker.dev_result names one")
         if name == "status-check":
+            sub.add_argument("--side", choices=tuple(_SIDES), default="qa",
+                             help="qa (default): QA issue / status; dev: dev issue / dev_status")
             sub.add_argument("--seen-run", action="append", default=[], metavar="RUN_ID",
                              help="run id of every ns-qa:run= marker in the issue comments")
         if name == "approval":
             sub.add_argument("--answer", required=True, choices=ANSWERS)
+            sub.add_argument("--answer-text", metavar="TEXT",
+                             help="the human's reply to the shown preview, verbatim (runs created by 0.12.0+)")
         if name == "payload":
             sub.add_argument("--offline", action="store_true", help="MCP unavailable: also write publish-payload.md")
         if name == "record":
@@ -564,9 +634,9 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
 _SUMMARY_KEYS = {
     "preview": ("preview_file", "preview_sha256", "waiting"),
     "approval": ("answer", "preview_sha256"),
-    "status-check": ("set_status", "reason"),
+    "status-check": ("side", "set_status", "reason"),
     "record": ("state", "evidence_upload", "not_uploaded", "withheld", "note_ids", "status_applied",
-               "published_parts"),
+               "dev_status_applied", "published_parts"),
 }
 
 
@@ -588,8 +658,8 @@ def main(argv: list[str] | None = None) -> int:
     result = None
     try:
         run_dir = Path(args.run_dir)
-        inputs = (PreviewInputs(tuple(args.not_uploaded), args.current_status) if args.command == "preview"
-                  else saved_inputs(run_dir))
+        inputs = (PreviewInputs(tuple(args.not_uploaded), args.current_status, args.dev_current_status)
+                  if args.command == "preview" else saved_inputs(run_dir))
         ctx = load_context(run_dir, Path(args.profile), Path(args.repo).resolve(), inputs)
         result = _COMMANDS[args.command](ctx, args)
     except InvalidInput as exc:

@@ -15,11 +15,18 @@ Subcommands (all: --run-dir RUN_DIR):
                overwrites)
   diff-plan    --base REF --head REF [--repo .] [--max-lines 300]
                Q3: changed files of base...head (local git, read-only), skipped by path, argv prefix to read the rest
+  status-guard --profile MD --dev-status LABEL [--qa-status LABEL] [--repo .]
+               Q1: each applicable issue (dev; QA unless qa_issues.mode none) from a *_from state to *_running, or
+               stop; writes status-guard.json (`apply` = set_issue_status writes, >= L1). Exit 2 = stop at Q1
+  handoff      [--comments FILE] [--repo .]
+               Q1: dev handoff = local docs/qa/handoff/<iid>/qa-handoff.md, else the latest dev issue comment marked
+               ns-dev:handoff (FILE = list_issue_comments JSON saved in the run dir); fresh = its commit is the
+               pinned MR head. Writes handoff.json (+ dev-handoff.md copy)
 
 Exit codes (1 never returned by design):
   0  done (written / printed)
   2  refused: run.json or ledger rule, gate not holding, phase not at this level / out of order, ledger exists,
-     commit not local
+     commit not local, status guard stop (>= L1), MR not pinned yet (handoff)
   3  invalid input: unreadable artifact, invalid profile, bad usage, git unavailable
 """
 
@@ -45,24 +52,45 @@ from qa_artifacts import (  # noqa: E402
     RUN_FILE,
     TEMPLATES,
     read_json,
+    read_text,
     read_yaml,
     require_profile_pin,
 )
-from qa_common import DEFAULT_PROFILE, InvalidInput, Rejected, utc_timestamp, write_json_atomic  # noqa: E402
+from qa_common import (  # noqa: E402
+    DEFAULT_PROFILE,
+    InvalidInput,
+    Rejected,
+    run_dir_file,
+    utc_timestamp,
+    write_json_atomic,
+    write_text_atomic,
+)
 from qa_diff_plan import DIFF_PLAN_FILE, MAX_LINES, diff_plan  # noqa: E402
 from qa_env_cache import load as load_env_cache  # noqa: E402
 from qa_env_cache import matches_pin  # noqa: E402
 from qa_env_cache import save as save_env_cache  # noqa: E402
 from qa_env_cache import validated  # noqa: E402
 from qa_env_shell import Shell  # noqa: E402
+from qa_handoff_rules import (  # noqa: E402
+    HANDOFF_COPY,
+    HANDOFF_FILE,
+    HANDOFF_PATH,
+    NO_HANDOFF,
+    Handoff,
+    comment_list,
+    from_comments,
+    from_file,
+    handoff_record,
+)
 from qa_next import RunPaths, decide, next_step  # noqa: E402
 from qa_output import Output, add_verbose  # noqa: E402
 from qa_phase_gates import SKIPPABLE, GateInput, gate_errors, level_problem, order_problems  # noqa: E402
-from qa_profile_rules import load_valid_profile  # noqa: E402
+from qa_profile_rules import load_valid_profile, status_labels  # noqa: E402
 from qa_resume import PHASE_ORDER  # noqa: E402
 from qa_run_rules import AUTO_PROVIDER, check_run  # noqa: E402
 from qa_scaffold import BrowserTool, ledger_skeleton, with_phase, with_resource  # noqa: E402
 from qa_schema_lite import SchemaLiteError, load_schema  # noqa: E402
+from qa_status_rules import STATUS_GUARD_FILE, STOP, StatusTransitions, guard_record, q1_actions  # noqa: E402
 from qa_yaml_lite import YamlLiteError  # noqa: E402
 
 EXIT_OK = 0
@@ -89,11 +117,17 @@ def _write_run(run_dir: Path, run: dict) -> str:
     return str(path)
 
 
-def _valid_profile(args: argparse.Namespace, run: dict) -> Path:
+def _profile_data(args: argparse.Namespace, run: dict) -> dict:
+    """Profile valid under the Q0 rules and pinned by this run (run.json profile_sha256)."""
     profile = Path(args.profile)
-    load_valid_profile(profile, Path(args.repo).resolve(), load_schema(TEMPLATES / "qa-profile.schema.json"))
+    data = load_valid_profile(profile, Path(args.repo).resolve(), load_schema(TEMPLATES / "qa-profile.schema.json"))
     require_profile_pin(run, profile)
-    return profile
+    return data
+
+
+def _valid_profile(args: argparse.Namespace, run: dict) -> Path:
+    _profile_data(args, run)
+    return Path(args.profile)
 
 
 def _schema_valid(run_dir: Path, name: str, schema: str) -> dict:
@@ -179,12 +213,76 @@ def cmd_diff_plan(args: argparse.Namespace) -> dict:
     return {"wrote": str(target), **plan}
 
 
+def _current_statuses(args: argparse.Namespace, transitions: StatusTransitions) -> dict:
+    current = {"dev": args.dev_status}
+    if transitions.qa is None:
+        if args.qa_status is not None:
+            raise InvalidInput("usage: --qa-status with tracker.qa_issues.mode none (no QA issue)")
+        return current
+    if args.qa_status is None:
+        raise InvalidInput("usage: --qa-status required (tracker.qa_issues.mode is not none)")
+    return {**current, "qa": args.qa_status}
+
+
+def cmd_status_guard(args: argparse.Namespace) -> dict:
+    """Q1 status guard: every applicable side decided before any write; the agent applies `apply` only."""
+    run_dir = Path(args.run_dir)
+    run = _read_run(run_dir)
+    tracker = _profile_data(args, run)["tracker"]
+    transitions = StatusTransitions.from_tracker(tracker)
+    source = tracker["status_source"]
+    path = Path(args.repo).resolve() / source
+    labels = status_labels(read_text(path)) if path.is_file() else {}
+    actions = q1_actions(transitions, labels, _current_statuses(args, transitions), source)
+    record = guard_record(run["run_id"], run["level"]["effective"], actions, utc_timestamp())
+    target = run_dir / STATUS_GUARD_FILE
+    write_json_atomic(target, record)
+    if not record["proceed"] and record["level"] != "L0":
+        raise Rejected(*(f"{action.side} issue: {action.reason}" for action in actions if action.action == STOP),
+                       f"{STATUS_GUARD_FILE} written: stop at Q1, change nothing on either issue")
+    return {"wrote": str(target), "proceed": record["proceed"], "apply": record["apply"], "sides": record["sides"]}
+
+
+def _comment_handoff(run_dir: Path, comments: str | None) -> Handoff:
+    """Latest marked dev issue comment of the saved list_issue_comments JSON (none without the file)."""
+    if comments is None:
+        return NO_HANDOFF
+    try:
+        return from_comments(comment_list(read_json(run_dir_file(run_dir, comments, "comments"), comments)))
+    except ValueError as exc:
+        raise InvalidInput(str(exc)) from exc
+
+
+_HANDOFF_SUMMARY = ("source", "ref", "commit", "fresh", "ac_ids")
+
+
+def cmd_handoff(args: argparse.Namespace) -> dict:
+    """Q1 dev handoff: local file first (same checkout), else the latest marked comment (any machine)."""
+    run_dir = Path(args.run_dir)
+    run = _read_run(run_dir)
+    if "mr" not in run:
+        raise Rejected("run.json mr not pinned: pin the MR (Q1) before the handoff lookup")
+    relative = HANDOFF_PATH.format(iid=run["issue"]["dev"].rsplit("#", 1)[1])
+    local = Path(args.repo).resolve() / relative
+    handoff = from_file(relative, read_text(local)) if local.is_file() else _comment_handoff(run_dir, args.comments)
+    record = handoff_record(run["run_id"], handoff, (run["mr"] or {}).get("head_sha"))
+    copies = []
+    if handoff.text is not None:
+        write_text_atomic(run_dir / HANDOFF_COPY, handoff.text)
+        copies.append(str(run_dir / HANDOFF_COPY))
+    target = run_dir / HANDOFF_FILE
+    write_json_atomic(target, record)
+    return {"wrote": str(target), "copies": copies, **{key: record[key] for key in _HANDOFF_SUMMARY}}
+
+
 _COMMANDS = {
     "next": cmd_next,
     "phase": cmd_phase,
     "register": cmd_register,
     "init-ledger": cmd_init_ledger,
     "diff-plan": cmd_diff_plan,
+    "status-guard": cmd_status_guard,
+    "handoff": cmd_handoff,
 }
 
 
@@ -226,6 +324,12 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     diff.add_argument("--base", required=True, metavar="REF")
     diff.add_argument("--head", required=True, metavar="REF")
     diff.add_argument("--max-lines", type=int, default=MAX_LINES)
+    guard = sub("status-guard")
+    guard.add_argument("--profile", default=DEFAULT_PROFILE, metavar="PROFILE_MD")
+    guard.add_argument("--dev-status", required=True, metavar="LABEL", help="dev issue Status label (read_issue)")
+    guard.add_argument("--qa-status", metavar="LABEL", help="QA issue Status label (read_issue); not with mode none")
+    handoff = sub("handoff")
+    handoff.add_argument("--comments", metavar="FILE", help="list_issue_comments of the dev issue, JSON, in the run dir")
     return parser.parse_args(argv)
 
 
@@ -235,6 +339,8 @@ _SUMMARY_KEYS = {
     "register": ("resource",),
     "init-ledger": ("scenarios", "criteria"),
     "diff-plan": ("argv_prefix", "max_lines", "review", "skipped"),
+    "status-guard": ("proceed", "apply"),
+    "handoff": _HANDOFF_SUMMARY,
 }
 
 

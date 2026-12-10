@@ -30,6 +30,9 @@ _STATUS_ROW = re.compile(r"^\| Status \| (?:`([^`]+)` → `([^`]+)`|none — (.+
 _CURRENT_ROW = re.compile(r"^\| Current status \| (?:`([^`]+)`|not read) \|$")
 _NOT_UPLOADED_ROW = re.compile(r"^\| Not uploaded \| (none|`[^|]+`) \|$")
 _VISIBILITY_ROW = re.compile(r"^\| Visibility \| `(internal|public)` \|$")
+_DEV_ISSUE_ROW = re.compile(r"^\| Dev issue \| `([^`]+)` \|$")
+_DEV_CURRENT_ROW = re.compile(r"^\| Dev current status \| (?:`([^`]+)`|not read) \|$")
+_DEV_STATUS_ROW = re.compile(r"^\| Dev status \| (?:`([^`]+)` → `([^`]+)`|none — (.+)) \|$")
 # Any score / percentage claim (leftmost match; value irrelevant: §1/§8 must state none).
 _SCORE_CLAIM = re.compile(r"[0-9]+(?:[.,][0-9]+)?\s*/\s*10(?![0-9])")
 _PERCENT_CLAIM = re.compile(r"[0-9]+(?:[.,][0-9]+)?\s*(?:%|percent\b|por cento\b|por ciento\b|pour cent\b)")
@@ -114,30 +117,66 @@ class PublicationPlan:
     not_uploaded: list[Capture] = field(default_factory=list)
     automation: str | None = None  # L3 only: Q8 MR link or "none — <skip reason>"
     current_status: str | None = None  # QA issue status label read before the preview (read_issue)
+    dev: "DevStatus | None" = None  # dev issue result status (runs created by 0.12.0+); None = no dev rows
     bodies: list[str] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class DevStatus:
+    """Dev issue rows of the preview: tracker.dev_result for the verdict, shown current -> new."""
+
+    issue: str
+    change: StatusChange
+    current: str | None = None  # dev issue status label read before the preview (read_issue)
 
 
 def target_of(issue: dict) -> Target:
     return Target(issue["qa"], "qa") if issue["qa"] else Target(issue["dev"], "dev")
 
 
-def status_change(target: Target, verdict: str, status_result: dict, labels: dict, source: str,
-                  held: str | None = None) -> StatusChange:
-    """QA issue gets a result status only for Homologated / Not homologated; names from status_source.
-    held = why the judge result withholds the status (below the bar without publish_with_status)."""
-    if target.kind != "qa":
-        return StatusChange(None, None, "no QA issue: development issue status unchanged")
+@dataclass(frozen=True)
+class _ResultSide:
+    """Profile section mapping the verdict to an issue's result status, and where that issue stays without one."""
+
+    section: str
+    stays: str
+    unset: str
+
+
+_QA_RESULT = _ResultSide("status_result", "QA issue stays in qa_running", "status step skipped")
+_DEV_RESULT = _ResultSide("dev_result", "dev issue stays in dev_running", "dev issue stays in dev_running")
+
+
+def _result_status(side: _ResultSide, verdict: str, result_keys: dict, labels: dict, source: str,
+                   held: str | None) -> StatusChange:
+    """Result status only for Homologated / Not homologated; names from status_source. held = why the judge result
+    withholds the status (below the bar without publish_with_status)."""
     if held:
         return StatusChange(None, None, held)
     profile_key = STATUS_RESULT_KEYS.get(verdict)
     if profile_key is None:
-        return StatusChange(None, None, f"verdict {verdict}: QA issue stays in qa_running")
-    key = status_result.get(profile_key)
+        return StatusChange(None, None, f"verdict {verdict}: {side.stays}")
+    key = result_keys.get(profile_key)
     if key is None:
-        return StatusChange(None, None, f"tracker.status_result.{profile_key} not set: status step skipped")
+        return StatusChange(None, None, f"tracker.{side.section}.{profile_key} not set: {side.unset}")
     if key not in labels:
         return StatusChange(None, None, f"key {key} absent from {source}: status step skipped")
     return StatusChange(key, labels[key], f"verdict {verdict}")
+
+
+def status_change(target: Target, verdict: str, status_result: dict, labels: dict, source: str,
+                  held: str | None = None) -> StatusChange:
+    """QA issue result status (tracker.status_result); none when there is no QA issue."""
+    if target.kind != "qa":
+        return StatusChange(None, None, "no QA issue: development issue status unchanged")
+    return _result_status(_QA_RESULT, verdict, status_result, labels, source, held)
+
+
+def dev_status_change(verdict: str, dev_result: dict, labels: dict, source: str,
+                      held: str | None = None) -> StatusChange:
+    """Dev issue result status (tracker.dev_result, optional, any qa_issues.mode): same mapping and hold as the QA
+    issue; key unset -> dev issue stays in dev_running."""
+    return _result_status(_DEV_RESULT, verdict, dev_result, labels, source, held)
 
 
 def captures_of(ledger: dict) -> tuple[list[Capture], list[Capture]]:
@@ -262,6 +301,14 @@ def _status_cell(status: StatusChange) -> str:
     return f"`{status.key}` → `{status.label}`" if status.key else f"none — {status.reason}"
 
 
+def _dev_rows(dev: DevStatus | None) -> list[str]:
+    if dev is None:
+        return []
+    return [f"| Dev issue | `{dev.issue}` |",
+            f"| Dev current status | {f'`{dev.current}`' if dev.current else 'not read'} |",
+            f"| Dev status | {_status_cell(dev.change)} |"]
+
+
 def render_preview(plan: PublicationPlan) -> str:
     parts = len(plan.bodies)
     lines = [
@@ -277,6 +324,7 @@ def render_preview(plan: PublicationPlan) -> str:
         f"| Visibility | `{plan.visibility}` |",
         f"| Current status | {f'`{plan.current_status}`' if plan.current_status else 'not read'} |",
         f"| Status | {_status_cell(plan.status)} |",
+        *_dev_rows(plan.dev),
         f"| Verdict | `{plan.summary.verdict}` |",
         f"| Confidence | {plan.summary.confidence}% |",
         f"| Homologation score | {plan.summary.score:g}/10 (minimum {plan.summary.min_score:g}; loop "
@@ -335,6 +383,30 @@ def _comments(lines: list[str]) -> list[str]:
     return bodies
 
 
+def _optional(pattern: re.Pattern, lines: list[str], label: str) -> re.Match | None:
+    matches = [match for match in map(pattern.match, lines) if match]
+    if len(matches) > 1:
+        raise PreviewFormatError(f"preview.md: expected at most one {label} row, found {len(matches)}")
+    return matches[0] if matches else None
+
+
+def _parse_dev(header: list[str]) -> dict:
+    """Dev issue rows (runs created by 0.12.0+): all three or none."""
+    rows = (_optional(_DEV_ISSUE_ROW, header, "dev issue"), _optional(_DEV_CURRENT_ROW, header, "dev current status"),
+            _optional(_DEV_STATUS_ROW, header, "dev status"))
+    if not any(rows):
+        return {"dev_status": None, "dev_status_reason": None, "dev_current_status": None}
+    if not all(rows):
+        raise PreviewFormatError("preview.md: dev issue rows incomplete (Dev issue, Dev current status, Dev status)")
+    issue, current, status = rows
+    return {
+        "dev_status": ({"issue": issue.group(1), "key": status.group(1), "label": status.group(2)}
+                       if status.group(1) else None),
+        "dev_status_reason": status.group(3),
+        "dev_current_status": current.group(1),
+    }
+
+
 def parse_preview(text: str) -> dict:
     """Publish payload fields read back from preview.md (the approved file)."""
     lines = text.split("\n")
@@ -357,6 +429,7 @@ def parse_preview(text: str) -> dict:
         "status": {"key": status.group(1), "label": status.group(2)} if status.group(1) else None,
         "status_reason": status.group(3),
         "current_status": current[0].group(1) if current else None,
+        **_parse_dev(header),
         "not_uploaded": [] if not_uploaded == "none" else [item.strip("`") for item in not_uploaded.split(", ")],
         "comments": [
             {
@@ -503,13 +576,15 @@ def _newer_runs(own: str, seen: list[str]) -> list[str]:
     return newer
 
 
-def status_guard(current: str, running_label: str | None, own_run: str, seen_runs: list[str]) -> str | None:
+def status_guard(current: str, running_label: str | None, own_run: str, seen_runs: list[str],
+                 running: str = "qa_running") -> str | None:
     """Why the result status must not overwrite the issue's current status (None = set it): mirrors the Q1 guard,
-    only qa_running is overwritten, never a status a person or a later run set."""
+    only the side's *_running status (`running` names it) is overwritten, never a status a person or a later run
+    set."""
     if running_label is None:
-        return "tracker.status_sync.qa_running label unknown (key absent from status_source): status not set"
+        return f"tracker.status_sync.{running} label unknown (key absent from status_source): status not set"
     if current != running_label:
-        return f"current status `{current}` is not qa_running `{running_label}` (changed since Q1): status not set"
+        return f"current status `{current}` is not {running} `{running_label}` (changed since Q1): status not set"
     later = _newer_runs(own_run, seen_runs)
     if later:
         return f"newer homologation run(s) on the issue ({', '.join(later)}): status not set"

@@ -4,7 +4,7 @@ description: "(NS) Execute a GitLab issue end-to-end — status gates, worktree 
 license: Apache-2.0
 metadata:
   author: nextstage-brasil
-  version: "1.8"
+  version: "1.9"
 depends:
   - ns-harness
   - ns-reviewer
@@ -172,7 +172,7 @@ Canonical rules: `../ns-reviewer/references/review-gate-workflow.md`.
 
 ## Phase 5 — QA handoff (after both Approved)
 
-Only after Phase 3 step 4 (both `Approved`, MR open). Write `qa-handoff.md` and, in SDD unit mode, fill the unit issue `## Homologation` section with the ACs — `references/qa-handoff.md`. Then stop: **never** dispatch QA or set QA status. Homologation starts only when a human invokes `ns-qa-homologation` (`../ns-qa-homologation/SKILL.md`).
+Only after Phase 3 step 4 (both `Approved`, MR open). Write `qa-handoff.md`, post it as internal comment marked `<!-- ns-dev:handoff;commit=<sha> -->` (QA on any machine) and, in SDD unit mode, fill the unit issue `## Homologation` section with the ACs — `references/qa-handoff.md`. Then stop: **never** dispatch QA or set QA status. Homologation starts only when a human invokes `ns-qa-homologation` (`../ns-qa-homologation/SKILL.md`).
 
 ## Stop and ask the human
 
@@ -213,4 +213,4 @@ See `mcp-gitlab-usage` for MCP tool contracts and confirmation gates.
 | `references/mr-conventions.md`           | MR title, draft, linking, reuse note                                        |
 | `references/delivery-report.template.md` | Phase 3 internal delivery comment                                           |
 | `references/time-tracking.md`            | Estimate fill-if-empty; spent-time wall-clock + pause rules                 |
-| `references/qa-handoff.md`               | Phase 5 — `qa-handoff.md` + unit issue `## Homologation`                   |
+| `references/qa-handoff.md`               | Phase 5 — `qa-handoff.md` + marked internal comment + unit issue `## Homologation` |

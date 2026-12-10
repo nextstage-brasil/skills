@@ -23,6 +23,7 @@ VERDICT_FILE = "verdict.json"
 JUDGMENT_FILE = "qa-judgment.json"
 ENV_FILE = "env.json"
 CLEANUP_PLAN_FILE = "cleanup-plan.json"
+PREVIEW_FILE = "preview.md"  # Q9: the one file the human approves (shown verbatim)
 
 
 def read_yaml(path: Path) -> object:

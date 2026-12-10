@@ -34,13 +34,16 @@ from qa_automation_rules import selection_problems
 from qa_common import InvalidInput, created_since
 from qa_env_cache import load as load_env_cache
 from qa_env_cache import matches_pin
+from qa_handoff_rules import HANDOFF_FILE, handoff_problems
 from qa_judge_rules import LOOP_BLOCKED, LOOP_ENDED, LOOP_PASSED, AdherenceMissing, judge
 from qa_policy import load_policy
 from qa_run_rules import AUTO_PROVIDER, ENV_CACHE_SINCE, RELEASE_ANSWERS
 from qa_schema_lite import load_schema
+from qa_status_rules import STATUS_GUARD_FILE, guard_problems
 from qa_verdict_rules import evaluate
 
 INTAKE_FILE = "intake.md"
+Q1_RECORDS_SINCE = "0.12.0"  # runs created by this version or later record status-guard.json + handoff.json at Q1
 IMPACT_FILE = "impact.md"
 _BASE = ("Q0", "Q1", "Q2", "Q3", "Q4")
 _EXECUTION = ("Q5", "Q6", "Q7", "Q7b")
@@ -80,8 +83,18 @@ def _q0(gate: GateInput) -> list[str]:
     return errors
 
 
+def _recorded(run_dir: Path, name: str) -> object:
+    path = run_dir / name
+    return read_json(path, name) if path.is_file() else None
+
+
 def _q1(gate: GateInput) -> list[str]:
-    return _non_empty(gate.run_dir, INTAKE_FILE) + issue_lines_errors(gate.run_dir)
+    errors = _non_empty(gate.run_dir, INTAKE_FILE) + issue_lines_errors(gate.run_dir)
+    if created_since(gate.run, Q1_RECORDS_SINCE):
+        run_id, level = gate.run["run_id"], gate.run["level"]["effective"]
+        errors += guard_problems(_recorded(gate.run_dir, STATUS_GUARD_FILE), run_id, level)
+        errors += handoff_problems(_recorded(gate.run_dir, HANDOFF_FILE), run_id)
+    return errors
 
 
 def _q2(gate: GateInput) -> list[str]:

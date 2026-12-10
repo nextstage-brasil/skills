@@ -16,8 +16,9 @@ status_done: "Status: Done"
 status_blocked: "Status: Blocked"
 
 # Homologation statuses (optional). Applied only by the QA homologation flow;
-# the development flow stops at status_done. Absent key -> that QA status step
-# is skipped and logged, never guessed. Uncomment once the labels exist.
+# the development flow stops at status_done, which the QA profile accepts as a
+# start state (status_sync.dev_from). Absent key -> that QA status step is
+# skipped and logged, never guessed. Uncomment once the labels exist.
 # status_ready_for_homologation: "Status: Ready for homologation"
 # status_in_homologation: "Status: In homologation"
 # status_homologated: "Status: Homologated"

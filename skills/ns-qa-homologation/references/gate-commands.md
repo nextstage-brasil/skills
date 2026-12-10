@@ -6,10 +6,12 @@ Every script prints one compact JSON line (`ok`, `wrote`, `summary`; failure: fi
 
 | Mode | Command | Exit |
 | ---- | ------- | ---- |
-| Next step | `scripts/qa_run.py next --run-dir <dir> [--profile <md>]` | 0 `step`: `action` (phase / wait / report / done / new_run), `phase`, `card`, `gate` argv (run paths filled), `record`, Q10 `outcome` when run.json decides it; 2 run rejected |
+| Next step | `scripts/qa_run.py next --run-dir <dir> [--profile <md>]` | 0 `step`: `action` (phase / wait / report / done / new_run), `phase`, `card`, `gate` argv (run paths filled), `record`, Q10 `outcome` when run.json decides it, `bridge` (wait: `PAUSED: <reason> <path>`); 2 run rejected |
 | Phase record | `scripts/qa_run.py phase --run-dir <dir> --profile <md> --set Qn --state passed\|running\|failed\|skipped [--note <text>]` | 0 run.json updated (`passed` re-runs that phase's gate; `skipped`: Q8 only); 2 gate not holding, phase not at effective level, earlier phase not passed (Q10 exempt), run rules; 3 unreadable / invalid profile |
 | Register | `scripts/qa_run.py register --run-dir <dir> --kind <k> --id <id> --via qa-env\|agent [--repo-root <path>] [--phase Qn]` | 0 `created_resources` entry appended (default phase = next phase); 2 run rules (run-owned id, kind/via, duplicate) |
 | Ledger skeleton (Q6) | `scripts/qa_run.py init-ledger --run-dir <dir> [--url-name app] [--browser-tool <id\|none> [--tool-missing <cap>]...]` | 0 `qa-ledger.json` written; 2 exists, no `mr` pin, browser scenario without `--browser-tool`, env.json without url / commit / health, schema; 3 unreadable |
+| Status guard (Q1) | `scripts/qa_run.py status-guard --run-dir <dir> --profile <md> --dev-status <label> [--qa-status <label>]` | 0 `status-guard.json` (`proceed`, `apply[]` = `set_issue_status` writes ≥ L1; L0 records); 2 a side outside `*_from` / `*_running` at ≥ L1 (file written; stop at Q1); 3 usage (`--qa-status` iff mode ≠ `none`) |
+| Dev handoff (Q1) | `scripts/qa_run.py handoff --run-dir <dir> [--comments <json in run dir>] [--repo .]` | 0 `handoff.json` (`source` file / comment / none, `commit`, `fresh`, `ac_ids`) + `dev-handoff.md`; 2 `mr` not pinned, comments path outside run dir / symlink; 3 unreadable comments JSON |
 | Diff plan (Q3) | `scripts/qa_run.py diff-plan --run-dir <dir> --base <ref> --head <sha> [--repo .] [--max-lines 300]` | 0 `diff-plan.json` + `argv_prefix`, `review[]` (`path`, `lines`, `cut`), `skipped[]` (lockfile / generated / test / binary); 2 commit not local (fetch, or MCP diffs); 3 bad ref / git error |
 | Profile | `--check-profile <profile.md> [--repo .]` | 0 valid; 3 invalid |
 | Plan (L0) | `--check-plan <run_dir>` | 0 consistent; 2 rejected; 3 missing/unparseable |
@@ -17,7 +19,7 @@ Every script prints one compact JSON line (`ok`, `wrote`, `summary`; failure: fi
 | Verdict (Q7) | `--verdict <qa-ledger.json> --profile <md> [--evidence-dir <dir>]` | 0 `verdict.json` written; 2 ledger rejected; 3 unreadable / invalid profile / no `--profile` |
 | Report | `scripts/qa_report.py render\|check --run-dir <dir> --profile <md> [--cleanup-plan <json>]` | 0 rendered / matches; 2 refused (gate, stale, slot rule, edited outside slots); 3 unreadable |
 | Judge (Q7b) | `scripts/qa_judge.py --run-dir <dir> --profile <md> [--record-round [--added <item>]...]` | 0 judged; 2 ledger rejected / adherence missing / rounds inconsistent; 3 unreadable |
-| Publication (Q9) | `scripts/qa_publish_plan.py preview\|approval\|payload\|status-check\|record --run-dir <dir> --profile <md> ...` | 0 done; 2 refused (level, gate, stale, score, approval, hash); 3 unreadable |
+| Publication (Q9) | `scripts/qa_publish_plan.py preview\|approval\|payload\|status-check\|record --run-dir <dir> --profile <md> ...` (`approval --answer-text`, `status-check --side qa\|dev`, `preview --dev-current-status`) | 0 done; 2 refused (level, gate, stale, score, approval, answer text, hash, status-check missing); 3 unreadable |
 | Ledger | `--check-ledger <qa-ledger.json> [--evidence-dir <dir>]` | 0 consistent (may report `blocked: true`); 2 rejected; 3 unreadable |
 | Run manifest | `--check-run <run.json>` | 0 consistent (may report `paused: true`); 2 rejected; 3 unreadable |
 | Resume | `--check-resume <run.json> --mr-head <sha\|none>` | 0 `action` resume / superseded (marks run.json) / done; 2 run rejected; 3 bad input |

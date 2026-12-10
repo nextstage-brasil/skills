@@ -57,6 +57,8 @@ Priority scan **1 → 5**; first match wins. When `ns-qa-homologation` installed
 | 4b | Root-cause only — stack/CI/log, no implement | `ns-investigator` |
 | 5 | Default — quick fix, small ad-hoc diff | `ns-coder` |
 
+{qa_note — only when `ns-qa-homologation` installed, one line: keyword-only start; dev delivery never starts it; in-session; `qa-agent` only by name; `qa-agent` reply ending `PAUSED: <reason> <path>` = human pause → show `<path>` verbatim, re-invoke with human's literal reply; never answer/approve for human}
+
 ## Workflows
 
 ### SDD planning chain
@@ -90,6 +92,7 @@ Priority scan **1 → 5**; first match wins. When `ns-qa-homologation` installed
 
 - Canonical rules: `.nextstage-harness/rules/*.md` — edit here
 - Regenerate adapters: `npx @nextstage-brasil/harness sync`
+- Refresh this file: `npx @nextstage-brasil/harness agents-md --force` (overwrites) or `/ns-harness agents-md` (keeps custom sections)
 - Skills: `.agents/skills/` (canonical; Cursor reads here) — `.claude/skills/` symlinked for Claude Code
 
 See installed `ns-harness` (`session-boot.md`, `rules-sync.md`).

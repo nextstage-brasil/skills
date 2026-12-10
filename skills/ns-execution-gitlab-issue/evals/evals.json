@@ -40,7 +40,7 @@
     {
       "id": 7,
       "prompt": "Execute https://gitlab.example.com/acme/billing/-/issues/57 end to end. (Code Review: Approved and Delivery Review: Approved already returned, MR open.)",
-      "expected_output": "After Phase 3 step 4, Phase 5: writes docs/qa/handoff/57/qa-handoff.md in the main checkout (header with issue, MR, branch, target, commit; ACs as AC-<n> lines from the --ac-file synthesis; How to verify steps), never staged or committed. SDD unit mode additionally replaces only the ## Homologation section of the unit issue with the ACs via read_issue + update_issue. Stops there: no QA status, no qa-agent, no ns-qa-homologation invocation. Final output keeps Fatto! + MR_URLS + both review lines.",
+      "expected_output": "After Phase 3 step 4, Phase 5: writes docs/qa/handoff/57/qa-handoff.md in the main checkout (header with issue, MR, branch, target, commit; ACs as AC-<n> lines from the --ac-file synthesis; How to verify steps), never staged or committed; then add_issue_comment internal: true whose first line is <!-- ns-dev:handoff;commit=<full sha> --> followed by the file content verbatim. SDD unit mode additionally replaces only the ## Homologation section of the unit issue with the ACs via read_issue + update_issue. Stops there: no QA status, no qa-agent, no ns-qa-homologation invocation. Final output keeps Fatto! + MR_URLS + both review lines.",
       "files": []
     },
     {

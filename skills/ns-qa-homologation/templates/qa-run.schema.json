@@ -344,6 +344,12 @@
             "type": "string",
             "minLength": 1,
             "description": "What was asked: phase, what was tried, what is needed (stall); window summary (checkpoint)."
+          },
+          "answer_text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000,
+            "description": "The human's reply to this pause, verbatim (required on resolved pauses of runs created by 0.12.0+). Never the request text: an approval is never inferred; bridge mode (qa-agent) relays the parent session's literal answer."
           }
         }
       }
@@ -431,6 +437,41 @@
               "type": "string",
               "minLength": 1,
               "description": "QA issue status label read just before."
+            },
+            "decision": {
+              "enum": [
+                "set",
+                "skipped"
+              ]
+            },
+            "reason": {
+              "type": "string",
+              "minLength": 1
+            },
+            "preview_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "at": {
+              "$ref": "#/$defs/timestamp"
+            }
+          }
+        },
+        "dev_status_guard": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "current",
+            "decision",
+            "reason",
+            "preview_sha256",
+            "at"
+          ],
+          "description": "qa_publish_plan.py status-check --side dev right before set_issue_status on the dev issue (profile sets tracker.dev_result): set only over dev_running and with no newer run marker.",
+          "properties": {
+            "current": {
+              "type": "string",
+              "minLength": 1,
+              "description": "Dev issue status label read just before."
             },
             "decision": {
               "enum": [

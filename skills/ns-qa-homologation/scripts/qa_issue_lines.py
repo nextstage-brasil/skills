@@ -24,7 +24,7 @@ import hashlib
 import json
 import re
 import sys
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 MIN_PYTHON = (3, 9)
 if sys.version_info < MIN_PYTHON:
@@ -33,7 +33,7 @@ if sys.version_info < MIN_PYTHON:
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from qa_common import InvalidInput, Rejected, sha256_file, write_json_atomic  # noqa: E402
+from qa_common import InvalidInput, Rejected, run_dir_file, sha256_file, write_json_atomic  # noqa: E402
 from qa_output import Output, add_verbose  # noqa: E402
 
 EXIT_REJECTED = 2
@@ -116,18 +116,7 @@ def _issue_lines_record(description: str, relative: str, description_sha256: str
 
 
 def _description_path(run_dir: Path, relative: str) -> Path:
-    """Description file confined to the run dir, no symlink on the way (Rejected otherwise)."""
-    parts = PurePosixPath(relative)
-    if parts.is_absolute() or ".." in parts.parts or "\\" in relative:
-        raise Rejected(f"description {relative} must be a path inside the run dir")
-    target = run_dir
-    for part in parts.parts:
-        target = target / part
-        if target.is_symlink():
-            raise Rejected(f"description {relative} goes through a symlink (refused)")
-    if not target.is_file():
-        raise InvalidInput(f"description {relative}: file not found")
-    return target
+    return run_dir_file(run_dir, relative, "description")
 
 
 def _read(path: Path, label: str) -> str:

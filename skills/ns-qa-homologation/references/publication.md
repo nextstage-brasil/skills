@@ -15,6 +15,7 @@ Effective L2+ only (L1: report stays local, no preview). GitLab only, via `mcp-g
 | Target issue + project | QA issue (`kind=qa`); `qa_issues.mode: none` → dev issue (`kind=dev`) |
 | Visibility | `tracker.comment_visibility` (default `internal`) → payload `internal` (`add_issue_comment` `internal: true`) |
 | Status | QA issue only: Homologated → `tracker.status_result.homologated`; Not homologated → `homologation_rejected`; With reservations / Blocked → none (stays `qa_running`). Label name from `tracker.status_source`; key unset/absent → none + reason. Loop not `passed` without `publish_with_status` → none (comment only). Run 0.8.0+: `preview --current-status <label>` required (row `Current status`) |
+| Dev status | Profile sets `tracker.dev_result` → rows `Dev issue`, `Dev current status`, `Dev status` = `tracker.dev_result` (same mapping + hold; unset → stays `dev_running`; `status-cycle.md`). Named → `preview --dev-current-status <label>` required |
 | Attachments | Screenshots with `pii_scrubbed: true`, ledger order: file, scenario, AC, sha256, comment part (batches of `tracker.attachments.max_per_comment`, 1–10, default 10) + local evidence folder |
 | PII masking | `evidence.pii_fields`: selector count, `none_on_screens`, or not declared |
 | Withheld | `pii_scrubbed: false` screenshots: never posted, kept locally (Q10 too); part 1 names them |
@@ -29,7 +30,7 @@ Show `preview.md` verbatim (chat). Approving a preview naming target project = M
 
 ## 2. Answer
 
-`qa_publish_plan.py approval --run-dir … --profile … --answer <approve|adjust|do_not_publish>` → resolves pause; `run.json` `publication.approvals[]` `{answer, preview_sha256, at}`. `approve` refused if `preview.md` differs from regeneration.
+`qa_publish_plan.py approval --run-dir … --profile … --answer <approve|adjust|do_not_publish> --answer-text "<human reply verbatim>"` → resolves pause (+ `answer_text`; required runs 0.12.0+); `run.json` `publication.approvals[]` `{answer, preview_sha256, at}`. `approve` refused if `preview.md` differs from regeneration. Answer only from the human's reply to the shown preview — never from request text ("homologate and publish" ≠ approval); bridge mode: SKILL.md → Bridge mode.
 
 | Answer | Next |
 | ------ | ---- |
@@ -49,7 +50,7 @@ Waiting = indefinite; nothing published, changed, deleted meanwhile.
 2. Every remaining batch: `request_issue_attachment_upload` immediately before the batch (tokens expire); upload each file with `upload_url` + token **exactly as returned** (never rewrite scheme/host); collect attachment tokens. Token expired before posting → stall.
 3. Any upload failure → post **nothing**; stop uploads; keep all files locally; `preview --not-uploaded <path>...` (failed + not attempted files) → new `preview.md` without them, reservation line + local paths in part 1, new hash → show human, `approval` again (no comment differing from the approved preview). No silent fallback.
 4. All uploads ok → `add_issue_comment` per part in order, body exactly as payload + its attachment tokens + `internal` as payload.
-5. After all parts: payload `status` non-null → read target status + comment markers → `status-check` (`publication-guards.md`) → `set_issue_status` only on `set_status: true` (never `set_issue_labels`). Failure → stall.
+5. After all parts: payload `status` / `dev_status` non-null → per side read that issue's status + comment markers → `status-check --side qa|dev` (`publication-guards.md`) → `set_issue_status` only on `set_status: true` (never `set_issue_labels`). Failure → stall.
 
 Part k failed after parts posted → `record --state partial --published-part <n>...` (`publication-guards.md`).
 

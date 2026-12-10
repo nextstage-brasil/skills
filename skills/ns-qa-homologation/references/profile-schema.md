@@ -63,32 +63,17 @@ Output JSON: `autonomy_declared`, `autonomy_effective`, `autonomy_caps` (reasons
 | `qa_issues.link_relation` | — | string | `Related to` | Dev ↔ QA issue link |
 | `ignore_authors` | — | string[] | `[]` | Comments skipped at intake |
 | `status_source` | R | path | `docs/context/gitlab-sync-config.md` | **Single source** of status label names |
-| `status_sync.dev_from` / `dev_running` | R* | config key | — | Dev issue: `dev_from` → `dev_running` at Q1 |
-| `status_sync.qa_from` / `qa_running` | R* (mode ≠ `none`) | config key | — | QA issue: `qa_from` → `qa_running` at Q1 |
+| `status_sync.dev_from` / `dev_running` | R* | key \| key[] / key | — | Dev issue: any `dev_from` → `dev_running` at Q1 (template: ready-for-homologation + `status_done`) |
+| `status_sync.qa_from` / `qa_running` | R* (mode ≠ `none`) | key \| key[] / key | — | QA issue: any `qa_from` → `qa_running` at Q1 (template: backlog + `homologation_rejected` = re-homologation) |
 | `status_result.homologated` / `homologation_rejected` | R* (mode ≠ `none`) | config key | — | QA issue status at Q9. With reservations / Blocked → no change (stays `qa_running`) |
+| `dev_result.homologated` / `homologation_rejected` | — | config key | unset | Dev issue status at Q9 (any mode; preview rows `Dev *`). Unset → stays `dev_running` |
 | `mr_edit` | — | `glab`\|`none` | `none` | Optional MR edit via `glab`; no new MCP tool |
 | `comment_visibility` | — | `internal`\|`public` | `internal` | Q9 comment `internal` flag. `public` = every issue reader (customers included) |
 | `attachments.max_per_comment` | — | int 1–10 (MCP limit) | `10` | `upload_url` used exactly as MCP returns |
 
 `R*` = value MUST be a key in `status_source`. Status applied via `set_issue_status` only.
 
-**Q1 status guard** (`status_sync`):
-
-| Issue | Current status | Action |
-| ----- | -------------- | ------ |
-| Dev | `dev_from` | Set `dev_running` |
-| Dev | `dev_running` | No-op |
-| QA | `qa_from` | Set `qa_running` |
-| QA | `qa_running` | No-op |
-| Any applicable side | any other | Change nothing on either issue; log reason; stop at Q1 |
-
-Run proceeds past Q1 only when every **applicable** side is in its `*_running` status. Check all applicable sides before writing any.
-
-| Case | Applicable sides |
-| ---- | ---------------- |
-| Default | Dev + QA |
-| `tracker.qa_issues.mode: none` | Dev only — QA rows do not apply |
-| Side's `*_from` or `*_running` key absent from `status_source` | That side's precondition skipped + logged (not a stop); other side still applies |
+**Q1 status guard**, Q9 result statuses, re-homologation: `status-cycle.md`. Every applicable side (dev; QA unless mode `none`) checked before any write; side outside `*_from` / `*_running` → stop at Q1.
 
 **Absent key** (any `R*`): key missing from `status_source` → that status step skipped + logged; never guessed; never a label string in profile.
 

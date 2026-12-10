@@ -217,12 +217,13 @@ def _judge_weight_errors(data: dict) -> list[str]:
 
 
 def _configured_status_keys(data: dict) -> list[tuple[str, str]]:
+    """(profile path, status_source key) of every status key; *_from may be one key or a list."""
     tracker = data.get("tracker") or {}
     keys: list[tuple[str, str]] = []
-    for section in ("status_sync", "status_result"):
+    for section in ("status_sync", "status_result", "dev_result"):
         for name, value in (tracker.get(section) or {}).items():
-            if isinstance(value, str):
-                keys.append((f"tracker.{section}.{name}", value))
+            values = value if isinstance(value, list) else [value]
+            keys.extend((f"tracker.{section}.{name}", item) for item in values if isinstance(item, str))
     return keys
 
 

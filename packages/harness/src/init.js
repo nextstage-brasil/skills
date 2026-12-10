@@ -25,6 +25,8 @@ import { syncSubagents } from './syncSubagents.js';
 import { syncDockerignore } from './syncDockerignore.js';
 import { syncGitignore } from './syncGitignore.js';
 import { generateAgentsMd } from './generateAgentsMd.js';
+import { qaRoutingWarning } from './qaRoutingCheck.js';
+import { skillInstallWarnings } from './skillInstallWarnings.js';
 import { buildPostInstallNotes } from './postInstallNotes.js';
 import { pruneRetiredSkills } from './pruneRetiredSkills.js';
 import { normalizeAgentIds } from './agentIds.js';
@@ -58,10 +60,8 @@ export async function runInit(argv = {}) {
     process.exit(1);
   }
 
-  if (plan.presetWarnings?.length) {
-    for (const warning of plan.presetWarnings) {
-      p.log.warn(warning);
-    }
+  for (const warning of installWarnings(plan)) {
+    p.log.warn(warning);
   }
 
   if (plan.dependsWarnings?.length && !argv['dry-run']) {
@@ -229,6 +229,11 @@ export async function runInit(argv = {}) {
     }
   }
 
+  const routingWarning = qaRoutingWarning(detection.projectRoot);
+  if (routingWarning) {
+    p.log.warn(routingWarning);
+  }
+
   try {
     if (existsSync(manifestPath(detection.projectRoot))) {
       writeManifestAgents(detection.projectRoot, agents);
@@ -280,6 +285,11 @@ export async function runInit(argv = {}) {
   );
 
   p.outro('NextStage harness ready.');
+}
+
+/** Preset warnings, then host requirements of every skill to install (same text printed once). */
+function installWarnings(plan) {
+  return [...new Set([...(plan.presetWarnings ?? []), ...skillInstallWarnings(plan.nsSkills)])];
 }
 
 async function resolveProjectDir(argvDir) {

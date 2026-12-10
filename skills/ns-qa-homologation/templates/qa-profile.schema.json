@@ -44,9 +44,9 @@
           "additionalProperties": false,
           "required": ["dev_from", "dev_running"],
           "properties": {
-            "dev_from": { "$ref": "#/$defs/statusKey" },
+            "dev_from": { "$ref": "#/$defs/statusKeys", "description": "Dev issue states Q1 may start from (one key or a list; e.g. ready-for-homologation + done)." },
             "dev_running": { "$ref": "#/$defs/statusKey" },
-            "qa_from": { "$ref": "#/$defs/statusKey" },
+            "qa_from": { "$ref": "#/$defs/statusKeys", "description": "QA issue states Q1 may start from (one key or a list; include the rejected state for re-homologation)." },
             "qa_running": { "$ref": "#/$defs/statusKey" }
           }
         },
@@ -54,6 +54,15 @@
           "type": "object",
           "additionalProperties": false,
           "required": ["homologated", "homologation_rejected"],
+          "properties": {
+            "homologated": { "$ref": "#/$defs/statusKey" },
+            "homologation_rejected": { "$ref": "#/$defs/statusKey" }
+          }
+        },
+        "dev_result": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Optional dev issue status after Q9 (every qa_issues.mode; preview rows Dev issue / Dev current status / Dev status): unset key = dev issue stays in dev_running.",
           "properties": {
             "homologated": { "$ref": "#/$defs/statusKey" },
             "homologation_rejected": { "$ref": "#/$defs/statusKey" }
@@ -325,6 +334,12 @@
     "textList": { "type": "array", "items": { "type": "string", "minLength": 1 } },
     "projectRef": { "anyOf": [{ "type": "string", "minLength": 1 }, { "type": "integer", "minimum": 1 }] },
     "statusKey": { "type": "string", "pattern": "^status_[a-z0-9_]+$", "description": "gitlab-sync-config KEY, never a label name." },
+    "statusKeys": {
+      "anyOf": [
+        { "$ref": "#/$defs/statusKey" },
+        { "type": "array", "minItems": 1, "uniqueItems": true, "items": { "$ref": "#/$defs/statusKey" } }
+      ]
+    },
     "positive": { "type": "number", "minimum": 0.000001 },
     "nonNegative": { "type": "number", "minimum": 0 },
     "seconds": { "type": "integer", "minimum": 1 }

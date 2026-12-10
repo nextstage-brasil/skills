@@ -31,6 +31,7 @@ SYNC_CONFIG = """# GitLab sync config
 ```yaml
 status_backlog: "Status: Backlog"
 status_in_progress: "Status: In progress"
+status_done: "Status: Done"
 status_ready_for_homologation: "Status: Ready"
 status_in_homologation: "Status: In QA"
 status_homologated: "Status: Accepted"

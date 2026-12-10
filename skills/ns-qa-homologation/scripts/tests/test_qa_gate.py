@@ -388,7 +388,7 @@ class CheckProfileTests(ReasonAssertions):
             {
                 "mode: separate_project ": "mode: none ",
                 "    project: filled-": "    # project: filled-",
-                "    qa_from: status_backlog\n": "",
+                "    qa_from: [status_backlog, status_homologation_rejected]  # rejected = re-homologation after a fix\n": "",
                 "    qa_running: status_in_progress\n": "",
             }
         )

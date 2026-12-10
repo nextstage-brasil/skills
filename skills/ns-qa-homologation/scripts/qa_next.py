@@ -4,7 +4,7 @@
 Reads only run.json (+ qa-judgment.json loop state). After a compaction or a resume the agent asks this instead of
 re-reading the whole skill: the card holds the steps, the gate argv has the run's paths filled in.
   phase     run the phase (card + gate + record)
-  wait      a pause is open: ask its question again, wait
+  wait      a pause is open: ask its question again, wait (bridge mode: return the `bridge` line as is)
   report    effective L0 after Q4: render the plan report, the run ends (Q5-Q10 never run)
   done      Q10 passed: the run ended (new homologation = new run)
   new_run   run.json superseded: start a new run at Q0
@@ -16,10 +16,11 @@ import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
-from qa_artifacts import JUDGMENT_FILE, LEDGER_FILE, RUN_FILE, read_json
+from qa_artifacts import JUDGMENT_FILE, LEDGER_FILE, PREVIEW_FILE, RUN_FILE, read_json
 from qa_common import Rejected
 from qa_judge_rules import LOOP_BLOCKED
 from qa_phase_gates import CONTINUES_WHEN_FAILED, ENDING_ANSWERS, LEVEL_PHASES
+from qa_run_rules import PREVIEW_REASON
 
 SKILL = Path(__file__).resolve().parent.parent
 SCRIPTS = SKILL / "scripts"
@@ -51,6 +52,13 @@ _GATES = {
                ("qa_report.py", "check", "--run-dir", "{run_dir}", "--profile", "{profile}")),
 }
 _REPORT_CARD = "Q4"  # L0 end: the Q4 card's last section
+_SHOWN_FILE = {PREVIEW_REASON: PREVIEW_FILE}  # pause reason -> file the human must see verbatim (else run.json)
+
+
+def bridge_line(reason: str, run_dir: Path) -> str:
+    """Bridge mode (qa-agent subagent): the final line handed to the parent session, which shows the file verbatim
+    to the human and re-invokes the bridge with the human's literal reply."""
+    return f"PAUSED: {reason} {run_dir / _SHOWN_FILE.get(reason, RUN_FILE)}"
 
 
 @dataclass(frozen=True)
@@ -140,6 +148,7 @@ class Decision:
     gate: str | None = None
     outcome: str | None = None
     note: str | None = None
+    pause: str | None = None  # open pause reason (action wait)
 
 
 def _phase(phase: str, outcome: str | None = None, note: str | None = None) -> Decision:
@@ -156,7 +165,7 @@ def decide(run: dict | None, run_dir: Path) -> Decision:
         return Decision("done", note="Q10 passed: the run ended")
     pause = next((item for item in run["pauses"] if item["resolved_at"] is None), None)
     if pause:
-        return Decision("wait", pause["phase"], pause["phase"],
+        return Decision("wait", pause["phase"], pause["phase"], pause=pause["reason"],
                         note=f"open {pause['reason']} pause: ask its question again, wait")
     ending, outcome = _ending_outcome(run, run_dir)
     if ending and run["level"]["effective"] != "L0":
@@ -181,6 +190,8 @@ def next_step(run: dict | None, paths: RunPaths) -> dict:
                                      "--profile", values["profile"], "--set", decision.phase, "--state", "passed"])
     if decision.phase == "Q10":
         step["outcome"] = decision.outcome
+    if decision.pause:
+        step["bridge"] = bridge_line(decision.pause, paths.run_dir)
     if decision.note:
         step["note"] = decision.note
     return step

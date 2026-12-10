@@ -171,6 +171,8 @@ npx @nextstage-brasil/harness update --dry-run
 npx @nextstage-brasil/harness update --force
 ```
 
+`update` never regenerates `AGENTS.md`. Installed `ns-qa-homologation` + `AGENTS.md` without its routing row → `init` / `update` warn: run `npx @nextstage-brasil/harness agents-md --force` (overwrites; re-apply hand edits) or `/ns-harness agents-md` (keeps custom sections).
+
 ### Code complements (UI, docs, security)
 
 With `--preset spec-driven`, `gitlab`, or `agents`, harness resolves `ns-coder` `depends` — you get `ns-frontend-design`, `ns-docs-writer`, `ns-best-practices`, `ns-backend-tests`, and `ns-e2e-tests` without extra flags. `ns-coder` and `ns-spec-driven` delegate to the design/docs/hygiene skills when relevant.
@@ -365,7 +367,9 @@ Do **not** put `init` after flags (`--source … init` is invalid). `init` is th
 3. Runs `npx skills add` → `.agents/skills/`
 4. Scaffolds `.nextstage-harness/`, `.agents/`, `docs/` (unless `--no-scaffold`)
 5. `harness sync` — rule adapters + Claude skill symlinks
-6. `harness agents-md` — baseline `AGENTS.md` + `CLAUDE.md`
+6. `harness agents-md` — baseline `AGENTS.md` + `CLAUDE.md` (existing file kept; warns when it lacks installed `ns-qa-homologation` routing)
+
+Host requirements warn on every install path (preset, `--skill`, `--all`, manual): `ns-qa-homologation` → Python 3.9+.
 
 ---
 
