@@ -67,7 +67,7 @@
         "attachments": {
           "type": "object",
           "additionalProperties": false,
-          "properties": { "max_per_comment": { "type": "integer", "minimum": 1 } }
+          "properties": { "max_per_comment": { "type": "integer", "minimum": 1, "maximum": 10 } }
         }
       },
       "if": { "properties": { "qa_issues": { "properties": { "mode": { "enum": ["separate_project", "same_project"] } } } } },

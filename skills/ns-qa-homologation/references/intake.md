@@ -19,6 +19,7 @@ Resolve dev issue, QA issue, MRs, relevant comments. Output `<run_dir>/intake.md
    - `read_merge_request` → `ref` (`<project>!<iid>`), head commit, target branch, file diffs (Q3 input).
    - Several MRs → list all; homologate head of each; ledger `mr` = MR that delivers the issue (latest merged/open). None → `mr: none` declared (later verdict Blocked; plan still built).
 5. **Dev handoff:** `docs/qa/handoff/<dev iid>/qa-handoff.md` in the main checkout (written by `ns-execution-gitlab-issue` Phase 5; gitignored). Present → read; record path, `commit`, AC lines, verify steps. Header `commit` ≠ MR head → mark `stale`: keep ACs, treat verify steps as hints, log gap. Absent → record `none`; never an error.
+5b. **Issue lines:** save dev issue description verbatim → `<run_dir>/issue-description.md`; `python3 scripts/qa_issue_lines.py --run-dir <run_dir> --description issue-description.md` → `issue-lines.json` (`L-n` + text + sha256: checklist items + list items under criteria headings; fenced code skipped). Never hand-edit: `--check-plan` re-extracts and compares. Required for runs created by 0.8.0+.
 6. **Comments:** `list_issue_comments` on both issues. Drop: authors in `tracker.ignore_authors`, system notes, comments carrying marker `ns-qa:run=`. Keep: scope/AC changes, reproduction steps, decisions. Summarize; quote ≤1 line each.
 7. **Attachments:** `download_markdown_upload` only. Never open `/uploads/` URLs in browser.
 8. **Status guard** (table: `profile-schema.md` → Q1 status guard). Read current `Status:` of each applicable side. Evaluate **all** sides before any write.
@@ -42,6 +43,7 @@ Status names come only from `tracker.status_source`. Key absent → skip that si
 | Relevant comments | author role, date, one-line summary |
 | Attachments | file → local path, what it shows |
 | Status guard | per side: current key, target key, action (`set` / `no-op` / `would set` / `stop`) |
+| Issue lines | count `L-n`; `none (free text)` when description has no checklist |
 | Gaps | missing partner, missing MR, unreadable attachment |
 
 ## Gate

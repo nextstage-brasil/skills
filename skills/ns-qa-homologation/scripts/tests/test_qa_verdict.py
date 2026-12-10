@@ -14,6 +14,7 @@ import unittest
 from pathlib import Path
 
 from qa_fixtures import (
+    write_acceptance_for,
     RUN_ID,
     SKILL,
     clone,
@@ -138,15 +139,23 @@ class RubricTests(unittest.TestCase):
         self.assertEqual((at_ratio["verdict"], at_ratio["blocked_scenario_ratio"]), ("with_reservations", 0.2))
         above = self._verdict(ledger(1, 4))  # 1/4 = 25%
         self.assertEqual(above["verdict"], "blocked")
-        self.assertEqual(above["reasons"], ["blocked scenarios 25% > verdict.blocked_scenario_ratio 20%"])
+        self.assertEqual(above["reasons"], ["blocked or not run scenarios 25% > verdict.blocked_scenario_ratio 20%"])
         custom = self._verdict(ledger(1, 4), policy=QaPolicy(blocked_scenario_ratio=0.3))
         self.assertEqual(custom["verdict"], "with_reservations")
+
+    def test_not_run_counts_in_blocked_ratio(self):
+        """A ledger where nothing ran is not 'with reservations': not_run has no basis to judge, like blocked."""
+        scenarios = [_scenario("S-1", ["AC-1"]), _scenario("S-2", ["AC-2"], "not_run")]
+        result = self._verdict(_ledger([("AC-1", "low", "issue"), ("AC-2", "low", "issue")], scenarios))
+        self.assertEqual((result["verdict"], result["blocked_scenario_ratio"]), ("blocked", 0.5))
+        self.assertEqual(result["reasons"], ["blocked or not run scenarios 50% > verdict.blocked_scenario_ratio 20%"])
 
     def test_reservations(self):
         cases = {
             "medium fail": (_two(status_2="fail"), [], ["medium AC-2 fail"]),
             "medium flaky": (_two(status_2="flaky"), [], ["medium AC-2 flaky"]),
-            "medium not run": (_two(status_2="not_run"), [], ["medium AC-2 not_run"]),
+            "medium not run": (_two(status_2="not_run") + [_scenario(f"S-{n}", ["AC-1"]) for n in range(3, 7)], [],
+                               ["medium AC-2 not_run"]),
             "high blocked": ([_scenario("S-1", ["AC-1"]), _scenario("S-2", ["AC-2"], "blocked")]
                              + [_scenario(f"S-{n}", ["AC-1"]) for n in range(3, 7)], [], "HIGH"),
             "medium finding": (_two(), [_finding("F-1", "S-2", "medium")], ["finding F-1 medium delivery_defect"]),
@@ -328,6 +337,7 @@ class VerdictCliTests(unittest.TestCase):
         ledger = json.loads((run_dir / "qa-ledger.json").read_text(encoding="utf-8"))
         ledger["criteria"][0]["criticality"] = "critical"
         write_ledger(run_dir, ledger)
+        write_acceptance_for(run_dir, ledger)
         code, payload = run_gate(["--verdict", str(run_dir / "qa-ledger.json"), "--profile",
                                   str(context / "qa-profile.md")], cwd=self.root)
         self.assertEqual(code, 2, payload)

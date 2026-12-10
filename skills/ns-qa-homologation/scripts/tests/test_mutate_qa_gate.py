@@ -11,11 +11,13 @@ from pathlib import Path
 from qa_fixtures import (
     ACCEPTANCE_YML,
     PLAN_YML,
+    acceptance_yml_for,
     base_ledger,
     base_run,
     clone,
     run_attempt,
     run_gate,
+    write_acceptance_for,
     write_json,
     write_ledger,
     write_plan_run,
@@ -125,6 +127,91 @@ LEDGER_MUTATIONS = {
     same_source_twice: "source results/run-1.xml backs more than one run (one run per JUnit file)",
 }
 
+def untouched_skeleton(ledger: dict, _run_dir: Path) -> None:
+    ledger["scenarios"][0].update(status="not_run", not_run_reason="pending execution", attempts=0, history=[],
+                                  evidence=[])
+
+
+LEDGER_MUTATIONS[untouched_skeleton] = "/scenarios/S-1: not_run_reason 'pending execution' is the untouched skeleton"
+
+
+# Rules of runs created by 0.8.0+ (run.json skill_version): acceptance.yml copy, finding class + floor, cites.
+def v08_ledger(run_dir: Path) -> dict:
+    """base_ledger + what a 0.8.0 run records: failure text on failed runs, adherence citing its proof."""
+    ledger = base_ledger(run_dir)
+    for attempt in ledger["scenarios"][1]["history"]:
+        attempt["failure"] = "error message missing under the field"
+    ledger["adherence"] = [
+        {"scenario": "S-1", "ac": "AC-1", "adherent": True, "reason": "asserts the stored record",
+         "cites": [{"kind": "junit_case", "ref": "results/run-1.xml"}]},
+        {"scenario": "S-2", "ac": "AC-2", "adherent": True, "reason": "screenshot shows the missing error",
+         "cites": [{"kind": "evidence", "ref": "evidence/S-2-01-error.png"}]},
+    ]
+    return ledger
+
+
+def copy_edits_criticality(ledger: dict, _run_dir: Path) -> None:
+    ledger["criteria"][1]["criticality"] = "low"
+
+
+def copy_edits_source(ledger: dict, _run_dir: Path) -> None:
+    ledger["criteria"][1]["source"] = "issue"
+
+
+def free_text_finding_class(ledger: dict, _run_dir: Path) -> None:
+    ledger["findings"][0]["class"] = "product_defect"
+
+
+def product_finding_reclassed(ledger: dict, _run_dir: Path) -> None:
+    ledger["findings"][0]["class"] = "environment"
+
+
+def pre_existing_without_proof(ledger: dict, _run_dir: Path) -> None:
+    ledger["findings"][0]["class"] = "pre_existing"
+
+
+def severity_below_floor(ledger: dict, run_dir: Path) -> None:
+    ledger["criteria"][1]["criticality"] = "high"
+    write_acceptance_for(run_dir, ledger)
+
+
+def adherent_without_cites(ledger: dict, _run_dir: Path) -> None:
+    del ledger["adherence"][0]["cites"]
+
+
+def cites_other_scenario_capture(ledger: dict, _run_dir: Path) -> None:
+    ledger["adherence"][0]["cites"] = [{"kind": "evidence", "ref": "evidence/S-2-01-error.png"}]
+
+
+def cites_untagged_testcase(ledger: dict, run_dir: Path) -> None:
+    data = b'<testsuite name="records"><testcase name="save stores the record @S-1"/></testsuite>'
+    (run_dir / "results" / "run-1.xml").write_bytes(data)
+    ledger["scenarios"][0]["evidence"][0]["sha256"] = hashlib.sha256(data).hexdigest()
+
+
+def cites_spec_never_run(ledger: dict, _run_dir: Path) -> None:
+    ledger["adherence"][0]["cites"] = [{"kind": "spec_line", "ref": "cypress/e2e/other.cy.ts:12"}]
+
+
+V08_LEDGER_MUTATIONS = {
+    copy_edits_criticality: "/criteria/AC-2: criticality 'low' but acceptance.yml says 'medium'",
+    copy_edits_source: "/criteria/AC-2: source 'issue' but acceptance.yml says 'derived'",
+    free_text_finding_class: "/findings/F-1: class product_defect not one of delivery_defect, pre_existing",
+    product_finding_reclassed: "/findings/F-1: class environment on S-2 (fail, PRODUCT): a confirmed product defect is",
+    pre_existing_without_proof: "/findings/F-1: class pre_existing needs proof",
+    severity_below_floor: "/findings/F-1: severity medium below high: a confirmed defect on high AC-2",
+    adherent_without_cites: "S-1/AC-1 adherent without cites",
+    cites_other_scenario_capture: "evidence evidence/S-2-01-error.png is not a capture of S-1",
+    cites_untagged_testcase: "junit_case results/run-1.xml: no test case tagged @S-1 @AC-1",
+    cites_spec_never_run: "cypress/e2e/other.cy.ts is not a spec this scenario ran",
+}
+
+
+def publish_with_status_at_l1(run: dict) -> None:
+    run["pauses"].append({"at": "2026-11-24T13:00:00Z", "phase": "Q7b", "reason": "below_min_score",
+                          "resolved_at": "2026-11-24T13:10:00Z", "answer": "publish_with_status"})
+
+
 def rename_resource_outside_run(run: dict) -> None:
     run["created_resources"][-1]["id"] = "shared-stack-app-1"
 
@@ -171,6 +258,7 @@ RUN_MUTATIONS = {
     flip_checkpoint_decision: "/checkpoints/0: decision stop but its pause answer is continue",
     checkpoint_without_pause: "/checkpoints: 1 checkpoint(s) but 0 checkpoint pause(s)",
     answer_outside_reason: "/pauses/0: answer approve not valid for reason checkpoint",
+    publish_with_status_at_l1: "/pauses/1: answer publish_with_status needs effective L2+",
 }
 
 PLAN_MUTATIONS = {
@@ -235,6 +323,47 @@ class MutateLedger(_ReasonCase):
                 mutate(ledger, run_dir)
                 code, payload = run_gate(["--check-ledger", str(write_ledger(run_dir, ledger))])
                 self.assertRejected(code, payload, reason)
+
+
+class MutateLedgerV08(_ReasonCase):
+    """0.8.0 run: ledger criteria = acceptance.yml, findings classed by rule, adherent decisions cite proof."""
+
+    @staticmethod
+    def _run_dir(root: Path) -> Path:
+        write_json(root / "run.json", {"skill_version": "0.8.0"})
+        return root
+
+    def _check(self, run_dir: Path, ledger: dict) -> tuple[int, dict]:
+        return run_gate(["--check-ledger", str(write_ledger(run_dir, ledger))])
+
+    def test_baseline_consistent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = self._run_dir(Path(tmp))
+            ledger = v08_ledger(run_dir)
+            write_acceptance_for(run_dir, ledger)
+            code, payload = self._check(run_dir, ledger)
+            self.assertEqual(code, 0, payload)
+            self.assertTrue(payload["acceptance_checked"])
+
+    def test_each_mutation_rejected(self):
+        for mutate, reason in V08_LEDGER_MUTATIONS.items():
+            with self.subTest(mutation=mutate.__name__), tempfile.TemporaryDirectory() as tmp:
+                run_dir = self._run_dir(Path(tmp))
+                ledger = clone(v08_ledger(run_dir))
+                (run_dir / "acceptance.yml").write_text(acceptance_yml_for(ledger), encoding="utf-8")
+                mutate(ledger, run_dir)
+                self.assertRejected(*self._check(run_dir, ledger), reason)
+
+    def test_older_runs_keep_free_class_and_uncited_adherence(self):
+        """Rules of 0.8.0 never reject a run created before it (resumable run dirs)."""
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            write_json(run_dir / "run.json", {"skill_version": "0.7.0"})
+            ledger = v08_ledger(run_dir)
+            for mutate in (free_text_finding_class, adherent_without_cites):
+                mutate(ledger, run_dir)
+            code, payload = self._check(run_dir, ledger)
+            self.assertEqual(code, 0, payload)
 
 
 class MutateRun(_ReasonCase):

@@ -30,6 +30,21 @@ Approved decisions D0.1–D6.11 from the homologator review, shipped in waves. O
 | Cleanup | 0.7.0 | L1 keeps `report.md`, `qa-ledger.json`, `verdict.json`, `qa-judgment.json`, `evidence/`, `results/`. Planner writes `cleanup-plan.json`; `qa_report.py render --cleanup-plan` lists kept resources in §8 |
 | Ids | 0.7.0 | Planning ids (ADR / D / P numbers) removed from skill files; cap reasons renamed (`flaky critical criterion cap`, `derived critical criterion cap`, `no-runner cap`); "D50 pause" → `below_min_score` pause. Sync test keeps them out |
 
+### Wave 2a — scope from the issue, proof-backed adherence, guarded publication
+
+New rules bind only runs whose `run.json` `skill_version` ≥ 0.8.0, unless marked "all runs".
+
+| Surface | Version | Change |
+| ------- | ------- | ------ |
+| `ns-qa-homologation` criteria | 0.7.0 → 0.8.0 | Source order: issue → human comments → version requirements → AC synthesis → dev handoff (reuse ids; handoff-only AC → `derived`). Q1 `scripts/qa_issue_lines.py` → `issue-lines.json` (`L-n` + sha256). `--check-plan`: every issue line in an AC `issue_lines` or `excluded_lines {line, reason, cited_comment?}`; file re-extracted (hand edit refused) |
+| Ledger | 0.8.0 | All runs: ledger `criteria` = `acceptance.yml` (id, text, source, criticality; required once Q4 passed); skeleton `not_run_reason: pending execution` refused. 0.8.0+: finding `class` ∈ `delivery_defect`, `pre_existing` (+ `proof`); confirmed defect (fail + PRODUCT) = one of them at severity floor (critical AC → `blocker`, high → `high`). Adherence `cites[] {kind: junit_case\|spec_line\|evidence, ref}` required on `adherent: true` (`qa_cites.py`); `qa_judge.py` checks `spec_line` asserts |
+| Verdict | 0.8.0 | All runs: `not_run` counts with `blocked` in `blocked_scenario_ratio`. `verdict.json` `commit {match, commits_ahead, retouched_files}`; cap when MR files changed again after MR commit. `qa_commit_ancestry.py --mr-file` (required when env ahead) |
+| Judge loop | 0.8.0 | New state `blocked` (verdict Blocked, no actionable gap): no pause, no publication, Q10 `blocked`. Score ≥ min with an AC lacking an executed adherent scenario → `complement` / `ended_below_min`, never `passed`. Interrupted `--record-round` recoverable by re-run |
+| Publication | 0.8.0 | Answer `publish_with_status` (L2+): `publish_anyway` now posts comment only. `status-check` subcommand before `set_issue_status` (current = `qa_running`, no newer run) recorded in `publication.status_guard`; `preview --current-status` required. `record --state partial --published-part N` → `publication.published_parts`; preview refuses changed posted parts. `references/publication-guards.md` split from `publication.md` |
+| Profile | 0.8.0 | `tracker.attachments.max_per_comment` maximum 10 (MCP limit) |
+| Schemas | 0.8.0 | `qa-schema-lite` `pattern`: `$` = end of string (ECMA-262), trailing newline no longer matches. New `templates/qa-issue-lines.schema.json`; additive fields in acceptance, ledger, verdict, judgment, run schemas |
+| Environment | 0.8.0 | No automatic commit re-check after Q5; human reports build change → re-run Q5 check on demand (`environment.md`) |
+
 ## Breaking change — harness installs no third-party skills (2026-11-30)
 
 Third-party skills (unpinned upstream content, run with agent permissions) leave install flow.

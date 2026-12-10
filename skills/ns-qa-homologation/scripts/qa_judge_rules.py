@@ -15,6 +15,7 @@ from qa_common import EXECUTED_STATUSES, canonical_sha256, id_key, round_half_up
 from qa_ledger_rules import ledger_fingerprint
 from qa_plan_rules import MINIMUM_TYPES
 from qa_policy import QaPolicy
+from qa_verdict_rules import evaluate
 
 DIMENSIONS = ("coverage", "depth", "impact", "evidence", "data_realism", "stability")
 DATA_REALISM = {"real": 1.0, "db_fixture": 0.5, "response_intercept": 0.0}
@@ -23,6 +24,7 @@ OPTIONAL_CAPTURES = ("console", "network")  # browser capabilities whose absence
 LOOP_PASSED = "passed"
 LOOP_COMPLEMENT = "complement"
 LOOP_ENDED = "ended_below_min"
+LOOP_BLOCKED = "blocked"  # verdict Blocked, nothing a round can fix: no below_min_score pause, Q10 outcome blocked
 
 
 class AdherenceMissing(ValueError):
@@ -211,15 +213,25 @@ def _dimensions(facts: _Facts) -> dict[str, _Dimension]:
     }
 
 
-def loop_state(score: float, min_score: float, actionable: int, rounds: list[dict]) -> dict:
-    """Completion loop: passed, complement (plan actionable gaps), or ended below min (below_min_score pause)."""
-    if score >= min_score:
+def loop_state(score: float, min_score: float, gaps: list[Gap], rounds: list[dict], verdict_blocked: bool = False) -> dict:
+    """Completion loop (first match): blocked (verdict Blocked, no actionable gap), passed (score >= min and every AC
+    has an executed adherent scenario), ended below min (below_min_score pause), or complement (actionable gaps)."""
+    actionable = sum(1 for gap in gaps if gap.actionable)
+    if verdict_blocked and not actionable:
+        return {"state": LOOP_BLOCKED, "reason": "verdict Blocked and no gap a complement round can close: "
+                                                 "no below_min_score pause, Q10 outcome blocked"}
+    unproven = [gap.ref for gap in gaps if gap.dimension == "coverage"]
+    if score >= min_score and not unproven:
         return {"state": LOOP_PASSED, "reason": f"score {score:g} >= judge.min_score {min_score:g}"}
+    lead = ""
+    if score >= min_score:  # score high enough, but an AC has no proof: only its own gaps can close it
+        actionable = sum(1 for gap in gaps if gap.actionable and gap.dimension == "coverage")
+        lead = f"{', '.join(unproven)} without an executed adherent scenario (score {score:g} >= min not enough): "
     if not actionable:
-        return {"state": LOOP_ENDED, "reason": "no actionable gap left"}
+        return {"state": LOOP_ENDED, "reason": f"{lead}no actionable gap left"}
     if rounds and rounds[-1]["score_after"] <= rounds[-1]["score_before"]:
-        return {"state": LOOP_ENDED, "reason": f"round {rounds[-1]['round']} raised no score"}
-    return {"state": LOOP_COMPLEMENT, "reason": f"{actionable} actionable gap(s): plan only those (Q4-Q7b)"}
+        return {"state": LOOP_ENDED, "reason": f"{lead}round {rounds[-1]['round']} raised no score"}
+    return {"state": LOOP_COMPLEMENT, "reason": f"{lead}{actionable} actionable gap(s): plan only those (Q4-Q7b)"}
 
 
 def adherence_sha256(ledger: dict) -> str:
@@ -240,6 +252,7 @@ def judge(ledger: dict, plan: dict, blocked_reasons: list[str], policy: QaPolicy
     if blocked_reasons:  # verdict Blocked: no complement round can run on this environment
         gaps = [Gap(gap.dimension, gap.ref, gap.reason, False) for gap in gaps]
     actionable = sum(1 for gap in gaps if gap.actionable)
+    verdict_blocked = evaluate(ledger, blocked_reasons, policy)["verdict"] == "blocked"
     return {
         "judgment_version": 1,
         "run_id": ledger["run_id"],
@@ -253,7 +266,7 @@ def judge(ledger: dict, plan: dict, blocked_reasons: list[str], policy: QaPolicy
         "missing_for_10": [gap.as_dict() for gap in gaps],
         "actionable_gaps": actionable,
         "blocked_reasons": list(blocked_reasons),
-        "loop": loop_state(score, policy.min_score, actionable, ledger["judge_rounds"]),
+        "loop": loop_state(score, policy.min_score, gaps, ledger["judge_rounds"], verdict_blocked),
         "rounds": len(ledger["judge_rounds"]),
         "scenario_ids": sorted((item["id"] for item in ledger["scenarios"]), key=id_key),
         "ledger_fingerprint": ledger_fingerprint(ledger),

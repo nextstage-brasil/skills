@@ -46,11 +46,11 @@ from qa_artifacts import (  # noqa: E402
     require_profile_pin,
 )
 from qa_common import InvalidInput, Rejected, load_json, write_json_atomic  # noqa: E402
-from qa_judge_rules import LOOP_ENDED, LOOP_PASSED, AdherenceMissing, judge  # noqa: E402
+from qa_judge_rules import LOOP_BLOCKED, LOOP_ENDED, LOOP_PASSED, AdherenceMissing, judge  # noqa: E402
 from qa_output import Output, add_verbose  # noqa: E402
 from qa_policy import load_policy  # noqa: E402
 from qa_profile_rules import load_valid_profile  # noqa: E402
-from qa_run_rules import check_run  # noqa: E402
+from qa_run_rules import RELEASE_ANSWERS, check_run  # noqa: E402
 from qa_schema_lite import SchemaLiteError, load_schema  # noqa: E402
 
 EXIT_OK = 0
@@ -255,8 +255,9 @@ def _recomputed_judgment(run_dir: Path, profile: Path) -> tuple[dict | None, lis
 
 
 def _judge_errors(run: dict, run_path: str, profile: Path) -> list[str]:
-    """Q7b proven only by qa-judgment.json of this run, equal to its recomputation, in state passed, or
-    ended below min_score with the human answer publish_anyway (below_min_score pause; L1 has no such answer: keep all)."""
+    """Q7b proven only by qa-judgment.json of this run, equal to its recomputation, in state passed, or ended below
+    min_score with the human answer publish_anyway / publish_with_status (below_min_score pause; L1 has no such
+    answer: keep all). Loop blocked = verdict Blocked: outcome blocked, never success."""
     run_dir = Path(run_path).parent
     path = run_dir / JUDGMENT_FILE
     if not path.is_file():
@@ -275,9 +276,12 @@ def _judge_errors(run: dict, run_path: str, profile: Path) -> list[str]:
         return [f"/{JUDGMENT_FILE}: stale or edited (differs from recomputation): re-run qa_judge.py"]
     state = judgment["loop"]["state"]
     answers = [pause["answer"] for pause in run["pauses"] if pause["reason"] == "below_min_score"]
-    if state == LOOP_PASSED or (state == LOOP_ENDED and answers and answers[-1] == "publish_anyway"):
+    if state == LOOP_PASSED or (state == LOOP_ENDED and answers and answers[-1] in RELEASE_ANSWERS):
         return []
-    return [f"/{JUDGMENT_FILE}: loop {state} without the human answer publish_anyway: Q7b not passed"]
+    if state == LOOP_BLOCKED:
+        return [f"/{JUDGMENT_FILE}: loop blocked (verdict Blocked, nothing a round can fix): use outcome blocked"]
+    return [f"/{JUDGMENT_FILE}: loop {state} without the human answer publish_anyway / publish_with_status: "
+            "Q7b not passed"]
 
 
 def _automation_errors(run: dict, run_dir: Path, profile: Path) -> list[str]:

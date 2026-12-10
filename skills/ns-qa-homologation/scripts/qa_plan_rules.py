@@ -167,6 +167,49 @@ def _summary(ctx: _PlanContext) -> dict:
 CARD_FIELDS = ("entry", "steps", "expect")
 
 
+def _line_refs(acceptance: dict) -> tuple[dict[str, list[str]], list[str]]:
+    """({line id: ACs citing it}, excluded line ids) from acceptance.yml."""
+    cited: dict[str, list[str]] = {}
+    for criterion in acceptance["criteria"]:
+        for line in criterion.get("issue_lines", []):
+            cited.setdefault(line, []).append(criterion["id"])
+    return cited, [item["line"] for item in acceptance.get("excluded_lines", [])]
+
+
+def _source_problems(acceptance: dict, checklist: bool) -> list[str]:
+    errors = []
+    for criterion in acceptance["criteria"]:
+        where = f"acceptance.criteria.{criterion['id']}"
+        if criterion["source"] == "derived" and criterion.get("issue_lines"):
+            errors.append(f"{where}: source derived but cites issue lines: an AC written from the issue is source issue")
+        if checklist and criterion["source"] == "issue" and not criterion.get("issue_lines") and "origin" not in criterion:
+            errors.append(f"{where}: source issue without issue_lines needs origin (the comment, requirements or AC "
+                          "synthesis line it comes from); from the dev handoff alone it is source derived")
+    return errors
+
+
+def _issue_line_errors(acceptance: dict, issue_lines: dict) -> list[str]:
+    """Every issue criteria line maps to >= 1 AC (issue_lines) or one excluded_lines entry, never both."""
+    known = {item["id"]: item["text"] for item in issue_lines["lines"]}
+    cited, excluded = _line_refs(acceptance)
+    errors = [f"acceptance: {line} unknown (not in issue-lines.json)" for line in [*cited, *excluded] if line not in known]
+    errors.extend(f"acceptance.excluded_lines: {line} excluded twice" for line in find_duplicates(excluded))
+    for line, text in known.items():
+        if line in cited and line in excluded:
+            errors.append(f"issue line {line} both tested ({', '.join(cited[line])}) and excluded")
+        elif line not in cited and line not in excluded:
+            errors.append(f"issue line {line} ({text!r}) has no AC: add it to an AC's issue_lines, or to "
+                          "excluded_lines with the reason (and the comment that removed it from scope)")
+    return errors + _source_problems(acceptance, issue_lines["checklist"])
+
+
+def _issue_line_summary(acceptance: dict, issue_lines: dict) -> dict:
+    cited, excluded = _line_refs(acceptance)
+    ids = [item["id"] for item in issue_lines["lines"]]
+    return {"total": len(ids), "covered": sum(1 for line in ids if line in cited),
+            "excluded": sum(1 for line in ids if line in excluded)}
+
+
 def _card_field_errors(plan: dict) -> list[str]:
     """Failure-card fields (report §2): written at Q4 for every scenario of a run created by 0.7.0+."""
     return [f"plan.yml /scenarios/{index}: {scenario['id']} missing '{name}' (failure card: where / steps / "
@@ -176,9 +219,10 @@ def _card_field_errors(plan: dict) -> list[str]:
 
 def check_plan(
     acceptance: object, plan: object, acceptance_schema: SchemaLite, plan_schema: SchemaLite,
-    require_card_fields: bool = False,
+    require_card_fields: bool = False, issue_lines: dict | None = None,
 ) -> PlanReport:
-    """require_card_fields: run.json records skill_version 0.7.0+ (older run dirs stay valid without them)."""
+    """require_card_fields: run.json records skill_version 0.7.0+ (older run dirs stay valid without them).
+    issue_lines = re-derived issue-lines.json (runs created by 0.8.0+): every line maps to an AC or an exclusion."""
     errors = [f"acceptance.yml {error}" for error in acceptance_schema.validate(acceptance)]
     errors += [f"plan.yml {error}" for error in plan_schema.validate(plan)]
     if errors:
@@ -189,4 +233,7 @@ def check_plan(
         report.errors.extend(check(ctx))
     if require_card_fields:
         report.errors.extend(_card_field_errors(plan))
+    if issue_lines is not None:
+        report.errors.extend(_issue_line_errors(acceptance, issue_lines))
+        report.summary["issue_lines"] = _issue_line_summary(acceptance, issue_lines)
     return report

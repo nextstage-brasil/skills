@@ -23,7 +23,27 @@
           "criticality": { "enum": ["critical", "high", "medium", "low"] },
           "ambiguity": { "enum": ["clear", "ambiguous"] },
           "assumption": { "type": "string", "minLength": 1, "description": "Required when source is derived or ambiguity is ambiguous." },
-          "origin": { "type": "string", "minLength": 1, "description": "Where the criterion came from (issue section, comment, PRD, handoff)." }
+          "origin": { "type": "string", "minLength": 1, "description": "Where the criterion came from (issue section, comment, requirements, AC synthesis, handoff)." },
+          "issue_lines": {
+            "type": "array",
+            "uniqueItems": true,
+            "items": { "type": "string", "pattern": "^L-[0-9]{1,6}$" },
+            "description": "issue-lines.json lines this AC tests (runs created by 0.8.0+: every line maps to an AC or to excluded_lines)."
+          }
+        }
+      }
+    },
+    "excluded_lines": {
+      "type": "array",
+      "description": "issue-lines.json lines that are not an acceptance criterion, each with the reason (and the comment that removed it from scope, when one did).",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["line", "reason"],
+        "properties": {
+          "line": { "type": "string", "pattern": "^L-[0-9]{1,6}$" },
+          "reason": { "type": "string", "minLength": 1 },
+          "cited_comment": { "type": "string", "minLength": 1, "description": "Comment (author, date, link) that changed the scope." }
         }
       }
     }

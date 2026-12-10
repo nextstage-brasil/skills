@@ -67,8 +67,8 @@
       "required": ["state", "reason"],
       "properties": {
         "state": {
-          "enum": ["passed", "complement", "ended_below_min"],
-          "description": "passed: score >= min_score. complement: plan the actionable gaps only. ended_below_min: below_min_score pause (L2+), never publish without the human answer publish_anyway."
+          "enum": ["passed", "complement", "ended_below_min", "blocked"],
+          "description": "passed: score >= min_score and every AC has an executed adherent scenario. complement: plan the actionable gaps only. ended_below_min: below_min_score pause (every level), never publish without the human answer publish_anyway / publish_with_status. blocked: verdict Blocked with no actionable gap: no pause, nothing published, Q10 outcome blocked."
         },
         "reason": { "type": "string", "minLength": 1 }
       }

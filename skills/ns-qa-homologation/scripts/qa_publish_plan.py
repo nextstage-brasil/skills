@@ -6,20 +6,26 @@ answer in run.json, hands the agent the publish payload parsed back from the
 approved preview, and records the outcome (references/publication.md).
 
 Usage (every subcommand: --run-dir RUN_DIR --profile PROFILE_MD [--repo .]):
-  qa_publish_plan.py preview [--not-uploaded PATH]...
+  qa_publish_plan.py preview [--current-status LABEL] [--not-uploaded PATH]...
                                               write preview.md, open the preview_approval pause
-                                              (--not-uploaded: files whose upload failed; new preview without them)
+                                              (--current-status: QA issue status read before; required when the
+                                              preview names a status; --not-uploaded: files whose upload failed)
   qa_publish_plan.py approval --answer A      A = approve | adjust | do_not_publish
   qa_publish_plan.py payload [--offline]      print the payload (--offline: also publish-payload.md)
-  qa_publish_plan.py record --state S [--not-uploaded PATH]... [--note-id ID]...
-                                              S = published | offline; writes publish.json + run.json outcome
+  qa_publish_plan.py status-check --current-status LABEL [--seen-run RUN_ID]...
+                                              right before set_issue_status: set only over qa_running and with no
+                                              newer run marker on the issue; records run.json publication.status_guard
+  qa_publish_plan.py record --state S [--published-part N]... [--not-uploaded PATH]... [--note-id ID]...
+                                              S = published | partial (add_issue_comment failed after part N) |
+                                              offline; writes publish.json + run.json outcome
 
 Exit codes (1 never returned by design):
   0  done
   2  refused: effective level below L2, a gate not passed, profile changed since Q0, verdict/judgment
-     stale, report.md contradicting them, score below
-     judge.min_score without the human answer publish_anyway, preview not approved / changed after
-     approval / stale, publication already recorded, attachment file not matching the ledger (ledger gate)
+     stale, report.md contradicting them, judge loop not passed without the human answer publish_anyway /
+     publish_with_status, verdict Blocked (loop blocked), preview not approved / changed after approval /
+     stale / changing an already published part, publication already recorded, status guard missing,
+     attachment file not matching the ledger (ledger gate)
   3  invalid input: unreadable/unparseable file, invalid profile, bad usage
 """
 
@@ -67,7 +73,7 @@ from qa_common import (  # noqa: E402
     write_text_atomic,
 )
 from qa_i18n import GuardWords, Labels  # noqa: E402
-from qa_judge_rules import LOOP_COMPLEMENT, AdherenceMissing, judge  # noqa: E402
+from qa_judge_rules import LOOP_BLOCKED, LOOP_COMPLEMENT, LOOP_PASSED, AdherenceMissing, judge  # noqa: E402
 from qa_output import Output, add_verbose  # noqa: E402
 from qa_policy import QaPolicy, load_policy  # noqa: E402
 from qa_profile_rules import status_labels  # noqa: E402
@@ -77,19 +83,22 @@ from qa_publish_rules import (  # noqa: E402
     PublicationPlan,
     balance_problems,
     batch_attachments,
+    body_sha256,
     captures_of,
     comment_bodies,
     intro_lines,
     parse_preview,
+    published_part_problems,
     render_preview,
     report_conflicts,
     secret_problems,
     status_change,
+    status_guard,
     target_of,
 )
 from qa_report import load_report_inputs  # noqa: E402
 from qa_report_rules import check as check_report  # noqa: E402
-from qa_run_rules import check_run  # noqa: E402
+from qa_run_rules import PUBLISH_ANYWAY, PUBLISH_WITH_STATUS, RELEASE_ANSWERS, check_run  # noqa: E402
 from qa_schema_lite import SchemaLiteError, load_schema  # noqa: E402
 from qa_summary import Summary  # noqa: E402
 from qa_verdict_rules import VERDICTS, evaluate  # noqa: E402
@@ -106,8 +115,8 @@ REQUIRED_PHASES = ("Q7", "Q7b")
 ANSWERS = ("approve", "adjust", "do_not_publish")
 PREVIEW_REASON = "preview_approval"
 BELOW_MIN_REASON = "below_min_score"
-PUBLISH_ANYWAY = "publish_anyway"
 RENDERED_REPORT_SINCE = "0.7.0"  # runs created by this version or later publish the rendered report.md only
+STATUS_GUARD_SINCE = "0.8.0"  # runs created by this version or later record status-check before set_issue_status
 
 
 def _checked_run(run_dir: Path) -> dict:
@@ -137,15 +146,29 @@ def _latest_answer(run: dict, reason: str) -> str | None:
     return answers[-1] if answers else None
 
 
-def _score_allows(run: dict, judgment: dict) -> None:
-    """Below judge.min_score nothing is published without the recorded human answer publish_anyway."""
-    if judgment["loop"]["state"] == LOOP_COMPLEMENT:
+def _judge_allows(run: dict, judgment: dict) -> None:
+    """Loop passed, or ended (below min_score / an AC without proof) with the recorded human answer publish_anyway
+    or publish_with_status. Verdict Blocked (loop blocked) publishes nothing."""
+    state = judgment["loop"]["state"]
+    if state == LOOP_COMPLEMENT:
         raise Rejected("judge loop not finished (complement): run the complement round first")
-    if judgment["score"] >= judgment["min_score"]:
+    if state == LOOP_BLOCKED:
+        raise Rejected("verdict Blocked with nothing a round can fix (judge loop blocked): nothing is published; "
+                       "end the run with Q10 outcome blocked")
+    if state == LOOP_PASSED:
         return
-    if _latest_answer(run, BELOW_MIN_REASON) != PUBLISH_ANYWAY:
-        raise Rejected(f"score {judgment['score']:g} < judge.min_score {judgment['min_score']:g}: publication needs "
-                       f"the human answer {PUBLISH_ANYWAY} on a {BELOW_MIN_REASON} pause")
+    if _latest_answer(run, BELOW_MIN_REASON) not in RELEASE_ANSWERS:
+        raise Rejected(f"judge loop {state} ({judgment['loop']['reason']}): publication needs the human answer "
+                       f"{PUBLISH_ANYWAY} or {PUBLISH_WITH_STATUS} on a {BELOW_MIN_REASON} pause")
+
+
+def _held_status(run: dict, judgment: dict) -> str | None:
+    """Why the result status is withheld: below the bar (loop not passed) the comment may go out, the status only
+    with the explicit answer publish_with_status."""
+    if judgment["loop"]["state"] == LOOP_PASSED or _latest_answer(run, BELOW_MIN_REASON) == PUBLISH_WITH_STATUS:
+        return None
+    return (f"judge loop {judgment['loop']['state']}: comment only; the status needs the human answer "
+            f"{PUBLISH_WITH_STATUS} on the {BELOW_MIN_REASON} pause")
 
 
 def _evidence_folder(run: dict) -> str:
@@ -179,15 +202,24 @@ def _secret_values(policy: QaPolicy) -> tuple[str, ...]:
     return tuple(os.environ[name] for name in policy.credentials_env if os.environ.get(name))
 
 
-def saved_not_uploaded(run_dir: Path) -> list[str]:
-    """Not-uploaded files the saved preview.md declares (none when there is no preview yet)."""
+@dataclass(frozen=True)
+class PreviewInputs:
+    """Facts a preview is built from that only the agent can read: files whose upload failed, current status."""
+
+    not_uploaded: tuple[str, ...] = ()
+    current_status: str | None = None
+
+
+def saved_inputs(run_dir: Path) -> PreviewInputs:
+    """Inputs the saved preview.md declares (none when there is no preview yet)."""
     path = run_dir / PREVIEW_FILE
     if not path.is_file():
-        return []
+        return PreviewInputs()
     try:
-        return parse_preview(read_text(path))["not_uploaded"]
+        parsed = parse_preview(read_text(path))
     except PreviewFormatError as exc:
         raise Rejected(f"{PREVIEW_FILE} stale or edited ({exc}): regenerate (preview) and ask the human again") from exc
+    return PreviewInputs(tuple(parsed["not_uploaded"]), parsed["current_status"])
 
 
 def _labels(repo: Path, policy: QaPolicy) -> dict:
@@ -201,6 +233,7 @@ class _Context:
     run: dict
     plan: PublicationPlan
     preview: str  # preview.md text regenerated from the current artifacts
+    policy: QaPolicy
 
     @property
     def preview_path(self) -> Path:
@@ -250,8 +283,13 @@ def _judgment(ledger: dict, plan: dict, blocked: list[str], policy: QaPolicy) ->
         raise Rejected(*(f"adherence decision missing for {pair}" for pair in exc.pairs)) from exc
 
 
-def load_context(run_dir: Path, profile: Path, repo: Path, not_uploaded: list[str]) -> _Context:
-    """not_uploaded = files excluded after a failed upload (preview: --not-uploaded; others: saved preview)."""
+def _published_parts(run: dict) -> list[dict]:
+    return (run.get("publication") or {}).get("published_parts", [])
+
+
+def load_context(run_dir: Path, profile: Path, repo: Path, inputs: PreviewInputs) -> _Context:
+    """inputs = preview: --not-uploaded / --current-status; other commands: the saved preview."""
+    not_uploaded = list(inputs.not_uploaded)
     policy = load_policy(profile, repo)
     run = _checked_run(run_dir)
     require_profile_pin(run, profile)
@@ -261,11 +299,11 @@ def load_context(run_dir: Path, profile: Path, repo: Path, not_uploaded: list[st
     if checked.plan is None:
         raise Rejected("plan.yml required: the judge reads areas and waivers")
     ledger, blocked = checked.ledger, checked.report.blocked_reasons
-    verdict = evaluate(ledger, blocked, policy)
+    verdict = evaluate(ledger, blocked, policy, checked.report.commit)
     _same_as_file(run_dir, VERDICT_FILE, verdict, "qa_gate.py --verdict")
     judgment = _judgment(ledger, checked.plan, blocked, policy)
     _same_as_file(run_dir, JUDGMENT_FILE, judgment, "qa_judge.py")
-    _score_allows(run, judgment)
+    _judge_allows(run, judgment)
     if run["level"]["effective"] == AUTOMATION_LEVEL:
         problems = selection_problems(run.get("automation"), checked.plan, ledger, policy.runner_none)
         if problems:
@@ -281,7 +319,7 @@ def load_context(run_dir: Path, profile: Path, repo: Path, not_uploaded: list[st
         run_id=run["run_id"],
         target=target,
         status=status_change(target, verdict["verdict"], policy.status_result, _labels(repo, policy),
-                             policy.status_source),
+                             policy.status_source, _held_status(run, judgment)),
         evidence_folder=_evidence_folder(run),
         summary=Summary.from_results(verdict, judgment),
         visibility=policy.comment_visibility,
@@ -290,14 +328,19 @@ def load_context(run_dir: Path, profile: Path, repo: Path, not_uploaded: list[st
         withheld=withheld,
         not_uploaded=kept,
         automation=automation_cell(run),
+        current_status=inputs.current_status,
     )
+    if plan.status.key and inputs.current_status is None and created_since(run, STATUS_GUARD_SINCE):
+        raise Rejected("the preview names a status: pass --current-status <label read with read_issue> "
+                       "(the preview shows current -> new)")
     report = _report_text(run_dir, run, profile, repo, policy.language)
     plan.bodies = comment_bodies(run["run_id"], target.kind, report, attachments[-1].part if attachments else 1,
                                  intro_lines(plan, labels), continued=labels.text("continued"))
-    problems = balance_problems(plan.bodies) + secret_problems(plan.bodies, _secret_values(policy))
+    problems = (balance_problems(plan.bodies) + secret_problems(plan.bodies, _secret_values(policy))
+                + published_part_problems(plan.bodies, _published_parts(run)))
     if problems:
         raise Rejected(*problems)
-    return _Context(run_dir=run_dir, run=run, plan=plan, preview=render_preview(plan))
+    return _Context(run_dir=run_dir, run=run, plan=plan, preview=render_preview(plan), policy=policy)
 
 
 def _open_pause(ctx: _Context) -> dict | None:
@@ -389,11 +432,63 @@ def _evidence_upload(ctx: _Context, args: argparse.Namespace) -> str:
     return "complete" if ctx.plan.attachments else "not_needed"
 
 
+def command_status_check(ctx: _Context, args: argparse.Namespace) -> dict:
+    """Guard right before set_issue_status (mirrors the Q1 guard); the decision is recorded for record."""
+    preview = ctx.require_approved()
+    payload = _payload(ctx, preview)
+    if payload["status"] is None:
+        raise Rejected(f"approved preview names no status ({payload['status_reason']}): nothing to check")
+    labels = _labels(Path(args.repo).resolve(), ctx.policy)
+    reason = status_guard(args.current_status, labels.get(ctx.policy.qa_running) if ctx.policy.qa_running else None,
+                          ctx.plan.run_id, args.seen_run)
+    guard = {"current": args.current_status, "decision": "skipped" if reason else "set",
+             "reason": reason or f"current status is qa_running; no newer run: set {payload['status']['label']}",
+             "preview_sha256": payload["preview_sha256"], "at": utc_timestamp()}
+    publication = ctx.publication()
+    publication["status_guard"] = guard
+    ctx.run["publication"] = publication
+    ctx.save_run()
+    return {"set_status": guard["decision"] == "set", "reason": guard["reason"], "status": payload["status"]}
+
+
+def _status_applied(ctx: _Context, payload: dict, state: str) -> bool:
+    """Published with a status: status-check must have run on this approved preview (0.8.0+ runs)."""
+    if state != "published" or payload["status"] is None:
+        return False
+    guard = ctx.publication().get("status_guard")
+    if guard is None or guard["preview_sha256"] != payload["preview_sha256"]:
+        if created_since(ctx.run, STATUS_GUARD_SINCE):
+            raise Rejected("the approved preview names a status: run status-check (before set_issue_status) first")
+        return True
+    return guard["decision"] == "set"
+
+
+def _record_parts(ctx: _Context, args: argparse.Namespace, payload: dict, stamp: str) -> None:
+    """record --state partial: the parts already posted keep their text in every later preview."""
+    if args.state != "partial":
+        if args.published_part:
+            raise Rejected("--published-part only with --state partial")
+        return
+    count = len(payload["comments"])
+    wrong = [part for part in args.published_part if not 1 <= part <= count]
+    if not args.published_part or wrong:
+        raise Rejected(f"state partial needs --published-part N for each part posted (1..{count})")
+    publication = ctx.publication()
+    known = {item["part"]: item for item in publication.get("published_parts", [])}
+    for part in sorted(set(args.published_part)):
+        known.setdefault(part, {"part": part, "sha256": body_sha256(payload["comments"][part - 1]["body"]),
+                                "at": stamp})
+    publication["published_parts"] = [known[part] for part in sorted(known)]
+    ctx.run["publication"] = publication
+
+
 def command_record(ctx: _Context, args: argparse.Namespace) -> dict:
     preview = ctx.require_approved()
     evidence_upload = _evidence_upload(ctx, args)
     stamp = utc_timestamp()
     payload = _payload(ctx, preview)
+    _record_parts(ctx, args, payload, stamp)
+    status_applied = _status_applied(ctx, payload, args.state)
     result = {
         "run_id": ctx.plan.run_id,
         "preview_sha256": payload["preview_sha256"],
@@ -403,6 +498,8 @@ def command_record(ctx: _Context, args: argparse.Namespace) -> dict:
         "note_ids": list(args.note_id),
         "target": payload["target"],
         "status": payload["status"],
+        "status_applied": status_applied,
+        "published_parts": [item["part"] for item in ctx.publication().get("published_parts", [])],
         "at": stamp,
     }
     publication = ctx.publication()
@@ -419,6 +516,7 @@ _COMMANDS = {
     "preview": command_preview,
     "approval": command_approval,
     "payload": command_payload,
+    "status-check": command_status_check,
     "record": command_record,
 }
 
@@ -440,12 +538,20 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         if name in ("preview", "record"):
             sub.add_argument("--not-uploaded", action="append", default=[], metavar="PATH",
                              help="file whose upload failed (preview: exclude + report; record: must match preview)")
+        if name in ("preview", "status-check"):
+            sub.add_argument("--current-status", required=name == "status-check", metavar="LABEL",
+                             help="QA issue status label just read (read_issue)")
+        if name == "status-check":
+            sub.add_argument("--seen-run", action="append", default=[], metavar="RUN_ID",
+                             help="run id of every ns-qa:run= marker in the issue comments")
         if name == "approval":
             sub.add_argument("--answer", required=True, choices=ANSWERS)
         if name == "payload":
             sub.add_argument("--offline", action="store_true", help="MCP unavailable: also write publish-payload.md")
         if name == "record":
-            sub.add_argument("--state", required=True, choices=("published", "offline"))
+            sub.add_argument("--state", required=True, choices=("published", "partial", "offline"))
+            sub.add_argument("--published-part", action="append", default=[], type=int, metavar="N",
+                             help="--state partial: comment part already posted (add_issue_comment failed after it)")
             sub.add_argument("--note-id", action="append", default=[], metavar="ID")
         add_verbose(sub)
     return parser.parse_args(argv)
@@ -455,7 +561,9 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
 _SUMMARY_KEYS = {
     "preview": ("preview_file", "preview_sha256", "waiting"),
     "approval": ("answer", "preview_sha256"),
-    "record": ("state", "evidence_upload", "not_uploaded", "withheld", "note_ids"),
+    "status-check": ("set_status", "reason"),
+    "record": ("state", "evidence_upload", "not_uploaded", "withheld", "note_ids", "status_applied",
+               "published_parts"),
 }
 
 
@@ -467,6 +575,8 @@ def _output(args: argparse.Namespace, result: dict | None) -> Output:
     output.wrote = [result[key] for key in ("preview_file", "payload_file") if key in result]
     if args.command == "record":
         output.wrote = [str(Path(args.run_dir) / PUBLISH_FILE), str(Path(args.run_dir) / RUN_FILE)]
+    if args.command == "status-check":
+        output.wrote = [str(Path(args.run_dir) / RUN_FILE)]
     return output
 
 
@@ -475,8 +585,9 @@ def main(argv: list[str] | None = None) -> int:
     result = None
     try:
         run_dir = Path(args.run_dir)
-        excluded = args.not_uploaded if args.command == "preview" else saved_not_uploaded(run_dir)
-        ctx = load_context(run_dir, Path(args.profile), Path(args.repo).resolve(), excluded)
+        inputs = (PreviewInputs(tuple(args.not_uploaded), args.current_status) if args.command == "preview"
+                  else saved_inputs(run_dir))
+        ctx = load_context(run_dir, Path(args.profile), Path(args.repo).resolve(), inputs)
         result = _COMMANDS[args.command](ctx, args)
     except InvalidInput as exc:
         code, payload = EXIT_INVALID, {"ok": False, "errors": exc.errors}

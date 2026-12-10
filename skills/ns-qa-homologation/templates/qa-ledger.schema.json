@@ -153,7 +153,12 @@
           "class": {
             "type": "string",
             "pattern": "^[a-z][a-z0-9_]*$",
-            "description": "Finding class; delivery_defect = defect in the delivered change (drives the verdict)."
+            "description": "Finding class; delivery_defect = defect in the delivered change (drives the verdict). Runs created by 0.8.0+: one of delivery_defect, pre_existing, environment, test_data, other; a fail/PRODUCT scenario's finding is delivery_defect (severity floor: critical AC -> blocker, high AC -> high) or pre_existing with proof (qa_ledger_rules.py, references/failure-triage.md)."
+          },
+          "proof": {
+            "type": "string",
+            "minLength": 1,
+            "description": "pre_existing only (required on it in runs created by 0.8.0+): why the defect predates the MR (reproduced on the MR base commit, or the issue that already reports it)."
           },
           "reproduced": { "type": "integer", "minimum": 1, "description": "Times reproduced in a healthy environment." }
         }
@@ -184,7 +189,12 @@
           "scenario": { "type": "string", "pattern": "^S-[0-9]{1,6}$" },
           "ac": { "type": "string", "pattern": "^AC-[0-9]{1,6}$" },
           "adherent": { "type": "boolean" },
-          "reason": { "type": "string", "minLength": 1, "description": "Why the steps and evidence do (not) show the AC behavior." }
+          "reason": { "type": "string", "minLength": 1, "description": "Why the steps and evidence do (not) show the AC behavior." },
+          "cites": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/cite" },
+            "description": "Proof the decision rests on; adherent true needs >= 1 in runs created by 0.8.0+ (scripts/qa_cites.py): junit_case = results/<f>.xml of this scenario with a test case tagged @S-n and @AC-n; spec_line = <spec>:<line> of a spec this scenario ran, line asserting; evidence = a capture of this scenario."
+          }
         }
       }
     },
@@ -219,6 +229,15 @@
       "description": "<project path>#<iid>."
     },
     "commit": { "type": "string", "pattern": "^[0-9a-f]{7,40}$" },
+    "cite": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "ref"],
+      "properties": {
+        "kind": { "enum": ["junit_case", "spec_line", "evidence"] },
+        "ref": { "type": "string", "minLength": 1 }
+      }
+    },
     "score": { "type": "number", "minimum": 0, "maximum": 10 },
     "capability": { "enum": ["navigate", "a11y_snapshot", "screenshot", "console", "network", "storage"] },
     "browserTool": {

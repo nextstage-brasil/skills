@@ -48,15 +48,31 @@ class AncestryTests(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
-    def prove(self, mr: str, env: str) -> tuple[int, dict]:
+    def prove(self, mr: str, env: str, *files: str) -> tuple[int, dict]:
+        extra = [arg for name in files for arg in ("--mr-file", name)]
         return _run_script(ANCESTRY, ["--run-dir", str(self.run_dir), "--repo", str(self.repo),
-                                      "--mr-commit", mr, "--env-commit", env], None)
+                                      "--mr-commit", mr, "--env-commit", env, *extra], None)
+
+    def _proof(self) -> dict:
+        return json.loads((self.run_dir / "commit-ancestry.json").read_text(encoding="utf-8"))
 
     def test_ancestor_writes_proof(self):
-        code, payload = self.prove(self.first, self.second)
+        code, payload = self.prove(self.first, self.second, "b.txt")
         self.assertEqual(code, 0, payload)
-        proof = json.loads((self.run_dir / "commit-ancestry.json").read_text(encoding="utf-8"))
+        proof = self._proof()
         self.assertEqual((proof["mr_commit"], proof["env_commit"], proof["is_ancestor"]), (self.first, self.second, True))
+        self.assertEqual((proof["commits_ahead"], proof["retouched_files"]), (1, []))
+
+    def test_ahead_needs_mr_files(self):
+        code, payload = self.prove(self.first, self.second)
+        self.assertEqual(code, 3, payload)
+        self.assertIn("pass --mr-file", payload["errors"][0])
+        self.assertFalse((self.run_dir / "commit-ancestry.json").exists())
+
+    def test_mr_file_changed_again_is_recorded(self):
+        code, payload = self.prove(self.first, self.second, "a.txt", "b.txt")
+        self.assertEqual(code, 0, payload)
+        self.assertEqual((self._proof()["commits_ahead"], self._proof()["retouched_files"]), (1, ["a.txt"]))
 
     def test_same_commit_is_accepted(self):
         self.assertEqual(self.prove(self.second, self.second)[0], 0)
@@ -96,6 +112,26 @@ class LedgerAncestryTests(unittest.TestCase):
 
     def test_mismatch_without_proof_stays_blocked(self):
         self.assertTrue(self.check("aaa1111", "bbb2222", None)["blocked"])
+
+    def test_commit_match_visible(self):
+        self.assertEqual(self.check("abc1234", "abc1234", None)["commit"],
+                         {"match": "exact", "commits_ahead": 0, "retouched_files": []})
+        self.assertEqual(self.check("aaa1111", "bbb2222", dict(self.PROOF, commits_ahead=30))["commit"],
+                         {"match": "ancestor", "commits_ahead": 30, "retouched_files": []})
+        self.assertEqual(self.check("aaa1111", "bbb2222", None)["commit"]["match"], None)
+
+    def test_retouched_mr_files_cap_the_verdict(self):
+        from qa_ledger_rules import CommitMatch
+        from qa_policy import QaPolicy
+        from qa_verdict_rules import evaluate
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = base_ledger(Path(tmp))
+        commit = CommitMatch(match="ancestor", commits_ahead=3, retouched_files=("src/save.py",))
+        verdict = evaluate(ledger, [], QaPolicy(), commit)
+        cap = "deployed build changes MR files again after the MR commit (src/save.py): reworked MR files cap"
+        self.assertIn(cap, verdict["caps"])
+        self.assertEqual(verdict["commit"], {"match": "ancestor", "commits_ahead": 3, "retouched_files": ["src/save.py"]})
+        self.assertNotIn(cap, evaluate(ledger, [], QaPolicy(), CommitMatch(match="ancestor", commits_ahead=3))["caps"])
 
     def test_proof_for_other_commits_or_not_ancestor_is_ignored(self):
         self.assertTrue(self.check("aaa1111", "ccc3333", self.PROOF)["blocked"])

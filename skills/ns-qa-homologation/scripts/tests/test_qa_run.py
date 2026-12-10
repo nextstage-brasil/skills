@@ -18,6 +18,7 @@ import unittest
 from pathlib import Path
 
 from qa_fixtures import (
+    write_acceptance_for,
     ENV_TEMPLATE,
     automation_passed,
     automation_skipped,
@@ -629,7 +630,7 @@ class CleanupPlanTests(ReasonAssertions):
             ledger["scenarios"][1]["data_source"] = "response_intercept"
 
         self._assert_unproven(self._plan("success", ledger_mutate=complement),
-                              "/qa-judgment.json: loop complement without the human answer publish_anyway: Q7b not passed")
+                              "/qa-judgment.json: loop complement without the human answer publish_anyway / publish_with_status: Q7b not passed")
 
         def ended_below_min(run_dir, profile):
             ledger_path = run_dir / "qa-ledger.json"
@@ -637,6 +638,7 @@ class CleanupPlanTests(ReasonAssertions):
             ledger["criteria"][0]["criticality"] = "critical"
             ledger["scenarios"][1].update(data_source="response_intercept", mock_reason="external service")
             write_json(ledger_path, ledger)
+            write_acceptance_for(run_dir, ledger)
             plan = (run_dir / "plan.yml").read_text(encoding="utf-8").replace(
                 "waivers: []\n", "waivers:\n  - { ac: AC-1, type: negative, reason: none }\n"
                 "  - { ac: AC-1, type: business_rule, reason: none }\n")
@@ -645,7 +647,7 @@ class CleanupPlanTests(ReasonAssertions):
             code, payload = run_judge(["--run-dir", str(run_dir), "--profile", str(profile)], cwd=run_dir.parents[2])
             self.assertEqual((code, payload["loop"]["state"]), (0, "ended_below_min"), payload)
 
-        below = "/qa-judgment.json: loop ended_below_min without the human answer publish_anyway: Q7b not passed"
+        below = "/qa-judgment.json: loop ended_below_min without the human answer publish_anyway / publish_with_status: Q7b not passed"
         self._assert_unproven(self._plan("success", artifacts=ended_below_min), below)
 
         def anyway_at_l2(run):

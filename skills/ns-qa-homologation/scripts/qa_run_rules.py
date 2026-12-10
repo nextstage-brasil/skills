@@ -14,11 +14,15 @@ from qa_automation_rules import run_automation_problems
 from qa_common import embeds_run_id, find_duplicates
 from qa_schema_lite import SchemaLite
 
+PUBLISH_ANYWAY = "publish_anyway"  # below_min_score: publish the comment, no result status
+PUBLISH_WITH_STATUS = "publish_with_status"  # below_min_score: publish the comment and the result status
+RELEASE_ANSWERS = (PUBLISH_ANYWAY, PUBLISH_WITH_STATUS)  # below_min_score answers that let Q7b pass (L2+ only)
+
 _LEVELS = ("L0", "L1", "L2", "L3")
 _ANSWERS_BY_REASON = {
     "checkpoint": frozenset({"continue", "stop"}),
     "stall": frozenset({"continue", "stop"}),
-    "below_min_score": frozenset({"continue", "stop", "publish_anyway"}),
+    "below_min_score": frozenset({"continue", "stop", *RELEASE_ANSWERS}),
     "preview_approval": frozenset({"approve", "adjust", "do_not_publish"}),
 }
 _PUBLISHING_LEVELS = ("L2", "L3")
@@ -144,14 +148,14 @@ def _repo_root_kind(run: dict) -> list[str]:
     ]
 
 
-def _publish_anyway_level(run: dict) -> list[str]:
+def _release_answer_level(run: dict) -> list[str]:
     """below_min_score pause at L1: only resumes (continue) or ends (stop); nothing to publish."""
     if run["level"]["effective"] in _PUBLISHING_LEVELS:
         return []
     return [
-        f"/pauses/{index}: answer publish_anyway needs effective L2+ (L1: continue or stop)"
+        f"/pauses/{index}: answer {pause['answer']} needs effective L2+ (L1: continue or stop)"
         for index, pause in enumerate(run["pauses"])
-        if pause["answer"] == "publish_anyway"
+        if pause["answer"] in RELEASE_ANSWERS
     ]
 
 
@@ -202,6 +206,8 @@ def _publication_consistency(run: dict) -> list[str]:
     outcome = publication["outcome"]
     if q9_passed and (outcome is None or outcome["state"] != "published"):
         errors.append("/phases: Q9 passed needs publication outcome published")
+    parts = [item["part"] for item in publication.get("published_parts", [])]
+    errors.extend(f"/publication/published_parts: duplicate part {part}" for part in find_duplicates(parts))
     return errors
 
 
@@ -215,7 +221,7 @@ _CHECKS: tuple[_Check, ...] = (
     _checkpoint_sequence,
     _checkpoint_pauses,
     _repo_root_kind,
-    _publish_anyway_level,
+    _release_answer_level,
     _approval_pauses,
     _publication_consistency,
     run_automation_problems,

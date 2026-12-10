@@ -262,6 +262,7 @@
               "continue",
               "stop",
               "publish_anyway",
+              "publish_with_status",
               "approve",
               "adjust",
               "do_not_publish",
@@ -285,6 +286,33 @@
       ],
       "description": "Q9 (effective >= L2): one approval per answered preview_approval pause, in order (scripts/qa_publish_plan.py approval), then the publication outcome (qa_publish_plan.py record).",
       "properties": {
+        "status_guard": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["current", "decision", "reason", "preview_sha256", "at"],
+          "description": "qa_publish_plan.py status-check right before set_issue_status (runs created by 0.8.0+): the status is set only over qa_running and with no newer run marker on the issue.",
+          "properties": {
+            "current": { "type": "string", "minLength": 1, "description": "QA issue status label read just before." },
+            "decision": { "enum": ["set", "skipped"] },
+            "reason": { "type": "string", "minLength": 1 },
+            "preview_sha256": { "$ref": "#/$defs/sha256" },
+            "at": { "$ref": "#/$defs/timestamp" }
+          }
+        },
+        "published_parts": {
+          "type": "array",
+          "description": "Comment parts already posted (record --state partial); every later preview keeps their text.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["part", "sha256", "at"],
+            "properties": {
+              "part": { "type": "integer", "minimum": 1 },
+              "sha256": { "$ref": "#/$defs/sha256", "description": "sha256 of the posted comment body." },
+              "at": { "$ref": "#/$defs/timestamp" }
+            }
+          }
+        },
         "approvals": {
           "type": "array",
           "items": {
@@ -327,9 +355,10 @@
                 "state": {
                   "enum": [
                     "published",
+                    "partial",
                     "offline"
                   ],
-                  "description": "offline = MCP unavailable; publish-payload.md written; nothing posted."
+                  "description": "offline = MCP unavailable; publish-payload.md written; nothing posted. partial = add_issue_comment failed after the parts in published_parts (stall; Q9 not passed)."
                 },
                 "evidence_upload": {
                   "enum": [

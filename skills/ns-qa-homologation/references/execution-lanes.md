@@ -71,9 +71,9 @@ Only Q5-prepared run data (`environment.md` → data cycle). `data_source` per s
 
 | Check | Pass |
 | ----- | ---- |
-| Every scenario terminal | `pass` / `fail` / `flaky` / `blocked` (+`blocked_reason`) / `not_run` (+`not_run_reason`); replay of `history` matches (`qa_triage.py`) |
+| Every scenario terminal | `pass` / `fail` / `flaky` / `blocked` (+`blocked_reason`) / `not_run` (+`not_run_reason`, never skeleton `pending execution`: gate rejects); replay of `history` matches (`qa_triage.py`) |
 | Evidence | `qa_evidence.py index` exit 0 |
-| Ledger | `python3 scripts/qa_gate.py --check-ledger <run_dir>/qa-ledger.json` exit 0 (`blocked: true` allowed → Blocked reasons). Also: each runner run re-read from its own `source` JUnit (same outcome; a file backs one run); `<run_dir>/plan.yml` ids, lane, type, covers = ledger — plan required once `run.json` shows Q4 passed (`plan_checked`) |
+| Ledger | `python3 scripts/qa_gate.py --check-ledger <run_dir>/qa-ledger.json` exit 0 (`blocked: true` allowed → Blocked reasons). Also: ledger `criteria` = `acceptance.yml` (id, text, source, criticality; required once Q4 passed — no AC re-rated or dropped mid-run); each runner run re-read from its own `source` JUnit (same outcome; a file backs one run); `<run_dir>/plan.yml` ids, lane, type, covers = ledger — plan required once `run.json` shows Q4 passed (`plan_checked`) |
 
 Then `run.json`: Q6 `passed`, `phase: Q6`. Exit 2 → fix ledger per `errors` (never edit results to fit); same error twice unchanged → stall.
 

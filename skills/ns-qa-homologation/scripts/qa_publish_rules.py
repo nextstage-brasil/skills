@@ -8,6 +8,7 @@ back from that same file, so what is published equals what was approved.
 
 from __future__ import annotations
 
+import hashlib
 import html
 import re
 import unicodedata
@@ -26,6 +27,7 @@ _ATTACHMENT_ROW = re.compile(
 )
 _TARGET_ROW = re.compile(r"^\| Target issue \| `([^`]+)` \(`(dev|qa)`\) \|$")
 _STATUS_ROW = re.compile(r"^\| Status \| (?:`([^`]+)` → `([^`]+)`|none — (.+)) \|$")
+_CURRENT_ROW = re.compile(r"^\| Current status \| (?:`([^`]+)`|not read) \|$")
 _NOT_UPLOADED_ROW = re.compile(r"^\| Not uploaded \| (none|`[^|]+`) \|$")
 _VISIBILITY_ROW = re.compile(r"^\| Visibility \| `(internal|public)` \|$")
 # Any score / percentage claim (leftmost match; value irrelevant: §1/§8 must state none).
@@ -111,6 +113,7 @@ class PublicationPlan:
     withheld: list[Capture] = field(default_factory=list)  # screenshots with personal data not masked
     not_uploaded: list[Capture] = field(default_factory=list)
     automation: str | None = None  # L3 only: Q8 MR link or "none — <skip reason>"
+    current_status: str | None = None  # QA issue status label read before the preview (read_issue)
     bodies: list[str] = field(default_factory=list)
 
 
@@ -118,10 +121,14 @@ def target_of(issue: dict) -> Target:
     return Target(issue["qa"], "qa") if issue["qa"] else Target(issue["dev"], "dev")
 
 
-def status_change(target: Target, verdict: str, status_result: dict, labels: dict, source: str) -> StatusChange:
-    """QA issue gets a result status only for Homologated / Not homologated; names from status_source."""
+def status_change(target: Target, verdict: str, status_result: dict, labels: dict, source: str,
+                  held: str | None = None) -> StatusChange:
+    """QA issue gets a result status only for Homologated / Not homologated; names from status_source.
+    held = why the judge result withholds the status (below the bar without publish_with_status)."""
     if target.kind != "qa":
         return StatusChange(None, None, "no QA issue: development issue status unchanged")
+    if held:
+        return StatusChange(None, None, held)
     profile_key = STATUS_RESULT_KEYS.get(verdict)
     if profile_key is None:
         return StatusChange(None, None, f"verdict {verdict}: QA issue stays in qa_running")
@@ -268,6 +275,7 @@ def render_preview(plan: PublicationPlan) -> str:
         f"| Target project | `{plan.target.project}` |",
         f"| Target issue | `{plan.target.issue}` (`{plan.target.kind}`) |",
         f"| Visibility | `{plan.visibility}` |",
+        f"| Current status | {f'`{plan.current_status}`' if plan.current_status else 'not read'} |",
         f"| Status | {_status_cell(plan.status)} |",
         f"| Verdict | `{plan.summary.verdict}` |",
         f"| Confidence | {plan.summary.confidence}% |",
@@ -335,6 +343,7 @@ def parse_preview(text: str) -> dict:
     target = _one(_TARGET_ROW, header, "target issue")
     visibility = _one(_VISIBILITY_ROW, header, "visibility").group(1)
     status = _one(_STATUS_ROW, header, "status")
+    current = [match for match in map(_CURRENT_ROW.match, header) if match]
     not_uploaded = _one(_NOT_UPLOADED_ROW, header, "not uploaded").group(1)
     attachments = [
         {"path": row.group(3), "scenario": row.group(4), "covers": row.group(5).split(", "),
@@ -347,6 +356,7 @@ def parse_preview(text: str) -> dict:
         "internal": visibility == "internal",
         "status": {"key": status.group(1), "label": status.group(2)} if status.group(1) else None,
         "status_reason": status.group(3),
+        "current_status": current[0].group(1) if current else None,
         "not_uploaded": [] if not_uploaded == "none" else [item.strip("`") for item in not_uploaded.split(", ")],
         "comments": [
             {
@@ -458,3 +468,49 @@ def balance_problems(bodies: list[str]) -> list[str]:
     """Each comment part renders on its own: its <details> tags must balance."""
     return [problem for part, body in enumerate(bodies, start=1)
             for problem in details_balance_problems(body, f"comment {part}")]
+
+
+def body_sha256(body: str) -> str:
+    """Identity of one published comment part (its exact text)."""
+    return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def published_part_problems(bodies: list[str], published: list[dict]) -> list[str]:
+    """Parts already on the issue (record --state partial) keep their text: no comment differs from what was
+    approved and posted."""
+    problems = []
+    for item in published:
+        part = item["part"]
+        if part > len(bodies):
+            problems.append(f"comment part {part} already published, but the preview now has {len(bodies)} part(s)")
+        elif body_sha256(bodies[part - 1]) != item["sha256"]:
+            problems.append(f"comment part {part} already published with other text: keep its text (put the change "
+                            "in an unpublished part, or post a correction comment after this run), then regenerate")
+    return problems
+
+
+_RUN_ID_PARTS = re.compile(r"^([0-9]+)-([0-9]{8}T[0-9]{4})Z\Z")
+
+
+def _newer_runs(own: str, seen: list[str]) -> list[str]:
+    """Run ids from issue comment markers that are later runs of the same development issue."""
+    mine = _RUN_ID_PARTS.match(own)
+    newer = []
+    for run_id in seen:
+        other = _RUN_ID_PARTS.match(run_id)
+        if mine and other and other.group(1) == mine.group(1) and other.group(2) > mine.group(2):
+            newer.append(run_id)
+    return newer
+
+
+def status_guard(current: str, running_label: str | None, own_run: str, seen_runs: list[str]) -> str | None:
+    """Why the result status must not overwrite the issue's current status (None = set it): mirrors the Q1 guard,
+    only qa_running is overwritten, never a status a person or a later run set."""
+    if running_label is None:
+        return "tracker.status_sync.qa_running label unknown (key absent from status_source): status not set"
+    if current != running_label:
+        return f"current status `{current}` is not qa_running `{running_label}` (changed since Q1): status not set"
+    later = _newer_runs(own_run, seen_runs)
+    if later:
+        return f"newer homologation run(s) on the issue ({', '.join(later)}): status not set"
+    return None

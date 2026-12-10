@@ -371,11 +371,11 @@ class MergeTests(_JunitCase):
         ledger["scenarios"][1].update(attempts=1)
         self.assertNotIn("failed run without failure",
                          " ".join(check_ledger(ledger, self.run_dir, schema).errors))
-        strict = " ".join(check_ledger(ledger, self.run_dir, schema, require_failure=True).errors)
+        strict = " ".join(check_ledger(ledger, self.run_dir, schema, run_version="0.7.0").errors)
         self.assertIn("failed run without failure", strict)
         ledger["scenarios"][1]["history"][0]["failure"] = "error banner shown"
         self.assertNotIn("failed run without failure",
-                         " ".join(check_ledger(ledger, self.run_dir, schema, require_failure=True).errors))
+                         " ".join(check_ledger(ledger, self.run_dir, schema, run_version="0.7.0").errors))
         ledger["scenarios"][1]["history"] = [{**run_attempt("pass"), "failure": "x"}]
         self.assertIn("failure on a passed run", " ".join(check_ledger(ledger, self.run_dir, schema).errors))
 

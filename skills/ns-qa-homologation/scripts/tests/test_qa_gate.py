@@ -115,6 +115,15 @@ class SchemaLiteTests(ReasonAssertions):
     def test_bool_is_not_integer(self):
         self.assertReason(SchemaLite({"type": "integer"}).validate(True), "expected integer")
 
+    def test_dollar_anchor_rejects_trailing_newline(self):
+        """ECMA-262 `$` = end of string: an id with a trailing newline never passes (Python `$` alone would)."""
+        from qa_common import RESOURCE_ID_PATTERN
+        schema = SchemaLite({"type": "string", "pattern": RESOURCE_ID_PATTERN})
+        self.assertEqual(schema.validate("qa-42-20261124t1200z"), [])
+        self.assertReason(schema.validate("qa-42-20261124t1200z\n"), "does not match")
+        self.assertEqual(SchemaLite({"type": "string", "pattern": "^[$]x$"}).validate("$x"), [])
+        self.assertEqual(SchemaLite({"type": "string", "pattern": "b"}).validate("abc\n"), [])  # unanchored: search
+
     def test_keyword_reasons(self):
         cases = [
             ({"type": "array", "uniqueItems": True}, [1, 1], "items must be unique"),

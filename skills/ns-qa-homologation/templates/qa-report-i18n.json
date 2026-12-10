@@ -134,6 +134,10 @@
       "en": "ended below the minimum",
       "pt-BR": "terminou abaixo do mínimo"
     },
+    "loop_blocked": {
+      "en": "stopped: nothing a new round can fix",
+      "pt-BR": "parado: nada que uma nova rodada consiga corrigir"
+    },
     "counts": {
       "en": "{proven} of {total} criteria proven · {product} product defect(s) · {environment} environment problem(s)",
       "pt-BR": "{proven} de {total} critérios comprovados · {product} defeito(s) de produto · {environment} problema(s) de ambiente"

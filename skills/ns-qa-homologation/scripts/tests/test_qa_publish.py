@@ -13,6 +13,8 @@ import unittest
 from pathlib import Path
 
 from qa_fixtures import (
+    SCRIPTS,
+    _run_script,
     RUN_ID,
     SKILL,
     base_run,
@@ -49,7 +51,7 @@ def _read(path: Path) -> dict:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-class PublishFlowTests(unittest.TestCase):
+class _PublishCase(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
@@ -93,6 +95,8 @@ class PublishFlowTests(unittest.TestCase):
         self._ok("preview")
         self._ok("approval", "--answer", "approve")
 
+
+class PublishFlowTests(_PublishCase):
     def test_full_flow(self):
         self._setup()
         preview = self._ok("preview")
@@ -188,13 +192,14 @@ class PublishFlowTests(unittest.TestCase):
         self._rejudge()
         judgment = _read(self.run_dir / "qa-judgment.json")
         self.assertEqual((judgment["score"], judgment["loop"]["state"]), (8.43, "ended_below_min"))
-        self._refused(self._publish("preview"), "score 8.43 < judge.min_score 8.5: publication needs the human answer "
-                                                "publish_anyway on a below_min_score pause")
+        self._refused(self._publish("preview"), "judge loop ended_below_min (no actionable gap left): publication needs "
+                                                "the human answer publish_anyway or publish_with_status on a "
+                                                "below_min_score pause")
         run = self._run()
         run["pauses"].append({"at": "2026-11-24T15:00Z", "phase": "Q7b", "reason": "below_min_score",
                               "resolved_at": "2026-11-24T15:10Z", "answer": "stop"})
         self._save_run(run)
-        self._refused(self._publish("preview"), "score 8.43 < judge.min_score 8.5")
+        self._refused(self._publish("preview"), "judge loop ended_below_min")
         run["pauses"][-1]["answer"] = "publish_anyway"
         self._save_run(run)
         self._ok("preview")
@@ -558,6 +563,107 @@ class PublishFlowTests(unittest.TestCase):
         self.assertEqual(payload["comments"][0]["marker"], f"<!-- ns-qa:run={RUN_ID};kind=dev -->")
         self.assertEqual(payload["status_reason"], "no QA issue: development issue status unchanged")
 
+
+
+class StatusGuardTests(_PublishCase):
+    """Q9 result status: shown current -> new, set only over qa_running with no newer run, never below the bar
+    without publish_with_status; parts already posted keep their text."""
+
+    RUN_DIR_V08 = {"skill_version": "0.8.0"}
+
+    def _setup_v08(self) -> None:
+        self._setup(run_mutate=lambda run: run.update(self.RUN_DIR_V08))
+        code, payload = _run_script(SCRIPTS / "qa_report.py", ["render", "--run-dir", str(self.run_dir), "--profile",
+                                                               str(self.profile)], self.root)
+        self.assertEqual(code, 0, payload)
+
+    def test_preview_shows_current_status_and_needs_it_from_0_8_0(self):
+        self._setup_v08()
+        self._refused(self._publish("preview"), "the preview names a status: pass --current-status")
+        self._ok("preview", "--current-status", "Status: In progress")
+        self.assertIn("| Current status | `Status: In progress` |", (self.run_dir / "preview.md").read_text(encoding="utf-8"))
+        self._ok("approval", "--answer", "approve")
+        self.assertEqual(self._ok("payload")["current_status"], "Status: In progress")
+
+    def test_status_check_decides_and_record_needs_it(self):
+        self._setup_v08()
+        self._ok("preview", "--current-status", "Status: In progress")
+        self._ok("approval", "--answer", "approve")
+        self._refused(self._publish("record", "--state", "published"), "run status-check (before set_issue_status)")
+        cases = [
+            (("--current-status", "Status: Backlog"), False, "current status `Status: Backlog` is not qa_running"),
+            (("--current-status", "Status: In progress", "--seen-run", "42-20261125T0900Z", "--seen-run", "42-20261120T0900Z"),
+             False, "newer homologation run(s) on the issue (42-20261125T0900Z)"),
+            (("--current-status", "Status: In progress", "--seen-run", "42-20261124T1200Z"), True, "current status is qa_running"),
+        ]
+        for extra, expected, reason in cases:
+            with self.subTest(extra=extra):
+                result = self._ok("status-check", *extra)
+                self.assertEqual(result["set_status"], expected)
+                self.assertIn(reason, result["reason"])
+        result = self._ok("record", "--state", "published")
+        self.assertIs(result["status_applied"], True)
+        self.assertEqual(self._run()["publication"]["status_guard"]["decision"], "set")
+
+    def test_below_the_bar_publishes_comment_only_unless_publish_with_status(self):
+        def low(ledger, _run_dir):  # every gap not actionable: waived types + unavoidable mock -> ended_below_min
+            ledger["criteria"][0]["criticality"] = "critical"
+            ledger["scenarios"][1].update(data_source="response_intercept", mock_reason="external service")
+
+        self._setup(ledger_mutate=low)
+        plan = (self.run_dir / "plan.yml").read_text(encoding="utf-8").replace(
+            "waivers: []\n", "waivers:\n  - { ac: AC-1, type: negative, reason: none }\n"
+            "  - { ac: AC-1, type: business_rule, reason: none }\n")
+        (self.run_dir / "plan.yml").write_text(plan, encoding="utf-8")
+        self._rejudge()
+        self.assertEqual(_read(self.run_dir / "qa-judgment.json")["loop"]["state"], "ended_below_min")
+        self._refused(self._publish("preview"), "publication needs the human answer publish_anyway or "
+                                                "publish_with_status")
+        run = self._run()
+        run["pauses"].append({"at": "2026-11-24T15:00Z", "phase": "Q7b", "reason": "below_min_score",
+                              "resolved_at": "2026-11-24T15:10Z", "answer": "publish_anyway"})
+        self._save_run(run)
+        self._ok("preview")
+        self.assertIn("| Status | none — judge loop ended_below_min: comment only; the status needs the human answer "
+                      "publish_with_status", (self.run_dir / "preview.md").read_text(encoding="utf-8"))
+        self._ok("approval", "--answer", "adjust")
+        run = self._run()
+        run["pauses"].append({"at": "2026-11-24T16:00Z", "phase": "Q7b", "reason": "below_min_score",
+                              "resolved_at": "2026-11-24T16:10Z", "answer": "publish_with_status"})
+        self._save_run(run)
+        self._ok("preview")
+        self.assertIn("| Status | `status_homologated` → `Status: Accepted` |",
+                      (self.run_dir / "preview.md").read_text(encoding="utf-8"))
+
+    def test_verdict_blocked_publishes_nothing(self):
+        self._setup(run_mutate=lambda run: None,
+                    ledger_mutate=lambda ledger, _run_dir: ledger["environment"].update(health="failed"))
+        self.assertEqual(_read(self.run_dir / "qa-judgment.json")["loop"]["state"], "blocked")
+        self._refused(self._publish("preview"), "verdict Blocked with nothing a round can fix (judge loop blocked)")
+        code, plan = run_cleanup_plan(["--run", str(self.run_dir / "run.json"), "--outcome", "success",
+                                       "--profile", str(self.profile)], cwd=self.root)
+        self.assertEqual(code, 2, plan)
+        self.assertTrue(any("loop blocked" in error and "use outcome blocked" in error for error in plan["errors"]))
+        code, plan = run_cleanup_plan(["--run", str(self.run_dir / "run.json"), "--outcome", "blocked"], cwd=self.root)
+        self.assertEqual((code, plan["steps"]), (0, []))
+
+    def test_partial_publication_pins_posted_parts(self):
+        self._setup()
+        self._approve()
+        self._refused(self._publish("record", "--state", "partial"), "state partial needs --published-part N")
+        self._refused(self._publish("record", "--state", "published", "--published-part", "1"),
+                      "--published-part only with --state partial")
+        result = self._ok("record", "--state", "partial", "--published-part", "1")
+        self.assertEqual((result["state"], result["published_parts"]), ("partial", [1]))
+        self.assertEqual(run_gate(["--check-run", str(self.run_dir / "run.json")])[0], 0)
+        report = self.run_dir / "report.md"
+        original = report.read_text(encoding="utf-8")
+        report.write_text(original.replace("Scenarios planned: 2", "Scenarios planned: two"), encoding="utf-8")
+        self._refused(self._publish("preview"), "comment part 1 already published with other text")
+        report.write_text(original, encoding="utf-8")
+        self._ok("preview")
+        self._ok("approval", "--answer", "approve")
+        self.assertEqual(self._ok("record", "--state", "published")["published_parts"], [1])
 
 class StatusLabelTests(unittest.TestCase):
     def test_label_forms(self):

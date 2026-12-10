@@ -4,7 +4,15 @@ Score 0–10 of the **homologation itself**: can the verdict be trusted? Verdict
 
 ## 1. Adherence (agent)
 
-Per executed scenario (`pass`/`fail`/`flaky`) × each AC in `covers`: do steps + evidence really show that AC's behavior? Append to ledger `adherence[]` `{scenario, ac, adherent, reason}` — reason always. Non-adherent = scenario leaves that AC (coverage, depth, impact) + appears in `missing_for_10`. `--check-ledger` rejects: duplicate pair, unknown scenario, AC not in `covers`, decision on non-executed scenario.
+Per executed scenario (`pass`/`fail`/`flaky`) × each AC in `covers`: do steps + evidence really show that AC's behavior? Append to ledger `adherence[]` `{scenario, ac, adherent, reason, cites}` — reason always. `adherent: true` → `cites` ≥ 1 (required for runs created by 0.8.0+; checked whenever present):
+
+| `kind` | `ref` | Check |
+| ------ | ----- | ----- |
+| `junit_case` | JUnit file of this scenario's evidence | file has a test case tagged `@S-n` + `@AC-n` (gate) |
+| `spec_line` | `<spec path>:<line>` | path = a `spec` this scenario ran (gate); file in run's E2E worktree (else `e2e_root`); line asserts (`expect(`, `.should(`, `assert…`, `.toHave…(`, `.toBe…(`) (`qa_judge.py`) |
+| `evidence` | capture of this scenario (non-JUnit) | listed in scenario `evidence` (gate) |
+
+Cite what proves the AC behavior, not only that the scenario ran. Non-adherent = scenario leaves that AC (coverage, depth, impact) + appears in `missing_for_10`. `--check-ledger` rejects: duplicate pair, unknown scenario, AC not in `covers`, decision on non-executed scenario.
 
 ## 2. Score
 
@@ -41,23 +49,27 @@ No executed scenario → evidence / data_realism / stability = 0. Machine eviden
 
 | State | When | Do |
 | ----- | ---- | -- |
-| `passed` | score ≥ `judge.min_score` (default 8.5) | Q7b `passed` |
+| `blocked` | verdict Blocked (Q7) and no actionable gap | No pause, nothing published; Q10 outcome `blocked` |
+| `passed` | score ≥ `judge.min_score` (default 8.5) and every AC has ≥ 1 executed adherent scenario | Q7b `passed` |
 | `ended_below_min` | no actionable gap, **or** last round raised no score | `below_min_score` pause (below), every level |
 | `complement` | else | Round: Q4 plan **only** actionable gaps → Q5 (seed if needed) → Q6 → Q7 `--verdict` → adherence for new scenarios → `qa_judge.py --record-round [--added <gap item>]...` |
 
-Rounds follow checkpoint + stall rules (`failure-triage.md`). `--record-round` appends ledger `judge_rounds` `{round, score_before, score_after, added[, resume]}` (`added` default = scenario ids new since last judgment). `qa-judgment.json` stores sha256 of `judge_rounds` + `adherence` + ledger fingerprint. Script refuses: `judge_rounds` differing from the previous judgment's (hand edit) or present without a previous judgment; with `--record-round`: no previous judgment, previous `passed`, nothing changed, nothing added, previous `ended_below_min` without human `continue` (then `resume: true`); without it: ledger or adherence changed since last judgment. Ledger gate: round numbers 1..n, `score_before` = previous `score_after`, round without gain is last unless next has `resume: true`.
+Score ≥ min with an AC lacking an executed adherent scenario never passes: only its coverage gaps count as actionable; reason opens `AC-x without an executed adherent scenario (score N >= min not enough)`.
+
+Rounds follow checkpoint + stall rules (`failure-triage.md`). `--record-round` appends ledger `judge_rounds` `{round, score_before, score_after, added[, resume]}` (`added` default = scenario ids new since last judgment). `qa-judgment.json` stores sha256 of `judge_rounds` + `adherence` + ledger fingerprint. Script refuses: `judge_rounds` differing from the previous judgment's (hand edit) or present without a previous judgment; with `--record-round`: no previous judgment, previous `passed`, nothing changed, nothing added, previous `ended_below_min` without human `continue` (then `resume: true`); without it: ledger or adherence changed since last judgment. Interrupted `--record-round` (ledger round written, judgment not): re-run (with or without `--record-round`) → script checks ledger holds exactly that one valid round over the previous judgment, then writes judgment only. Ledger gate: round numbers 1..n, `score_before` = previous `score_after`, round without gain is last unless next has `resume: true`.
 
 **`below_min_score` pause (every level, `ended_below_min`):** publish nothing (no comment, no status). `run.json` pause `{reason: below_min_score, phase: Q7b}`; show score, rounds, remaining gaps; wait indefinitely; delete nothing (Q10 `paused`). Q7b passes only after an answer allowing it:
 
 | Answer | Effect |
 | ------ | ------ |
-| `publish_anyway` | L2+ only (`--check-run` rejects at L1): Q7b `passed` (note); Q9 may build preview |
+| `publish_anyway` | L2+ only (`--check-run` rejects at L1): Q7b `passed` (note); Q9 posts comment, **no** result status |
+| `publish_with_status` | L2+ only: as `publish_anyway` + result status (`publication-guards.md`) |
 | `continue` | Human names fix → round with `resume: true` |
 | `stop` | End without publishing; run incomplete (Q10 `incomplete`, keep all) |
 
-L1 below min: `continue` or `stop` only → never full success; Q10 keeps all. Cleanup planner proves Q7b from `qa-judgment.json` beside `run.json` (same `run_id`, equal to recomputation with the pinned profile): `passed`, or `ended_below_min` + latest answer `publish_anyway`.
+L1 below min: `continue` or `stop` only → never full success; Q10 keeps all. Cleanup planner proves Q7b from `qa-judgment.json` beside `run.json` (same `run_id`, equal to recomputation with the pinned profile): `passed`, or `ended_below_min` + latest answer `publish_anyway` / `publish_with_status`. Loop `blocked` → only outcome `blocked`.
 
-`qa_publish_plan.py` refuses any preview below `min_score` without latest `below_min_score` answer `publish_anyway`, and while `loop.state` = `complement`.
+`qa_publish_plan.py` refuses any preview below `min_score` without latest `below_min_score` answer `publish_anyway` / `publish_with_status`, and while `loop.state` = `complement` / `blocked`.
 
 ## 5. Report
 

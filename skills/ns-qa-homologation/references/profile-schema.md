@@ -67,7 +67,7 @@ Output JSON: `autonomy_declared`, `autonomy_effective`, `autonomy_caps` (reasons
 | `status_result.homologated` / `homologation_rejected` | R* (mode ≠ `none`) | config key | — | QA issue status at Q9. With reservations / Blocked → no change (stays `qa_running`) |
 | `mr_edit` | — | `glab`\|`none` | `none` | Optional MR edit via `glab`; no new MCP tool |
 | `comment_visibility` | — | `internal`\|`public` | `internal` | Q9 comment `internal` flag. `public` = every issue reader (customers included) |
-| `attachments.max_per_comment` | — | int ≥1 | `10` | `upload_url` used exactly as MCP returns |
+| `attachments.max_per_comment` | — | int 1–10 (MCP limit) | `10` | `upload_url` used exactly as MCP returns |
 
 `R*` = value MUST be a key in `status_source`. Status applied via `set_issue_status` only.
 

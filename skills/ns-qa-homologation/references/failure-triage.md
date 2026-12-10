@@ -34,7 +34,17 @@ Pass after recovery → `pass`, triage = last failure class. Unchanged re-run af
 ## Rules
 
 - **TEST:** fix spec only. **Never** change product code, weaken/delete an assertion, skip/`.only`, `force`, `cy.wait(<ms>)`, raise timeouts to mask, or ignore `uncaught:exception` to go green.
-- **PRODUCT:** health re-run ok on each reproducing run; finding `{severity, class, reproduced}` linked to scenario; no further retry.
+- **PRODUCT:** health re-run ok on each reproducing run; finding `{severity, class, reproduced[, proof]}` linked to scenario; no further retry.
+
+## Finding class + severity (runs created by 0.8.0+, `--check-ledger`)
+
+| `class` | Meaning | Rule |
+| ------- | ------- | ---- |
+| `delivery_defect` | Delivery does not do what an AC asks | Default for a confirmed defect (scenario `fail` + triage `PRODUCT`) |
+| `pre_existing` | Defect already present before the MR | `proof` required: reproduced on MR base commit, or issue that already reports it |
+| `environment`, `test_data`, `other` | Finding outside a confirmed defect | Never on a confirmed defect |
+
+No other class. Severity floor on a confirmed defect = most critical AC its scenario covers: critical → `blocker`; high → `high`; medium/low → none. Class + severity follow evidence, never the wanted verdict (`delivery_defect` `blocker`/`high` → Not homologated).
 - **ENV exhausted:** stop executing; remaining scenarios `blocked` (`triage: ENV`, `blocked_reason`, empty history); ledger `blocked_reasons` names it; keep everything. Env never healthy at Q5 → same: skeleton ledger (`health: failed`), every scenario blocked.
 - **Interrupted** (stop at checkpoint/stall mid-retry): scenario `blocked` + `blocked_reason`; triage = replay class. Never `pass`.
 - Run-level counters: `environment.resets` (ledger) = `env.json` `attempts.env_reset`.

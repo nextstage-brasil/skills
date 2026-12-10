@@ -45,6 +45,26 @@ def load_schema(path: Path) -> "SchemaLite":
     return SchemaLite(json.loads(path.read_text(encoding="utf-8")))
 
 
+def _ecma_pattern(pattern: str) -> str:
+    """JSON Schema pattern as Python regex: `$` outside a character class -> `\\Z`. ECMA-262 `$` matches only at the
+    end of the string; Python `$` also matches before a trailing newline (`id\\n` would pass)."""
+    out, escaped, in_class = [], False, False
+    for char in pattern:
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif char == "[" and not in_class:
+            in_class = True
+        elif char == "]" and in_class:
+            in_class = False
+        elif char == "$" and not in_class:
+            out.append("\\Z")
+            continue
+        out.append(char)
+    return "".join(out)
+
+
 def _json_equal(left: object, right: object) -> bool:
     if isinstance(left, bool) or isinstance(right, bool):
         return type(left) is type(right) and left == right
@@ -123,7 +143,7 @@ class SchemaLite:
             errors.append(f"{where}: shorter than {schema['minLength']}")
         if "maxLength" in schema and len(value) > schema["maxLength"]:
             errors.append(f"{where}: longer than {schema['maxLength']}")
-        if "pattern" in schema and not re.search(schema["pattern"], value):
+        if "pattern" in schema and not re.search(_ecma_pattern(schema["pattern"]), value):
             errors.append(f"{where}: does not match {schema['pattern']}")
 
     def _check_number(self, schema: dict, value: float, where: str, errors: list[str]) -> None:

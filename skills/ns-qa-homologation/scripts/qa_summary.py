@@ -38,7 +38,7 @@ class Summary:
                         minimum=labels.number(self.min_score)),
             labels.text("summary_loop", state=labels.value("loop", self.loop), rounds=self.rounds),
         ]
-        if self.score < self.min_score:
+        if self.score < self.min_score or self.loop == "ended_below_min":  # published on a human decision
             lines.append(labels.text("summary_below_min"))
         return lines
 

@@ -145,7 +145,7 @@ class RenderTests(_RunCase):
         self.rendered()
         ledger_path = self.run_dir / "qa-ledger.json"
         ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
-        ledger["criteria"][0]["text"] = "edited after the verdict"  # execution fact: fingerprint changes
+        ledger["residual_state"] = [{"entity": "record", "ref": "r-1", "reason": "edited after the verdict"}]
         ledger_path.write_text(json.dumps(ledger), encoding="utf-8")
         code, payload = self.cli("render")
         self.assertEqual(code, 2, payload)

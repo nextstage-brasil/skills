@@ -11,12 +11,14 @@ Usage:
 --record-round  after a complement round (Q4-Q7 re-run on the actionable gaps):
                 appends judge_rounds {round, score_before, score_after, added[, resume]}
                 to the ledger. added defaults to the scenario ids new since the
-                previous judgment.
+                previous judgment. The ledger is written before qa-judgment.json: a
+                run interrupted between the two is completed by the next call.
 
 Exit codes (1 never returned by design):
-  0  judged: loop.state passed | complement | ended_below_min
-  2  rejected: ledger fails --check-ledger, plan.yml missing, adherence decision missing,
-     judge_rounds edited outside --record-round, round not allowed, profile changed since Q0
+  0  judged: loop.state passed | complement | ended_below_min | blocked
+  2  rejected: ledger fails --check-ledger, plan.yml missing, adherence decision missing, a cited
+     spec line without an assertion, judge_rounds edited outside --record-round, round not allowed,
+     profile changed since Q0
   3  invalid input: unreadable/unparseable file, invalid profile, bad usage
 """
 
@@ -43,10 +45,11 @@ from qa_artifacts import (  # noqa: E402
     read_json,
     require_profile_pin,
 )
+from qa_cites import spec_line_problems  # noqa: E402
 from qa_common import InvalidInput, Rejected, canonical_sha256, write_json_atomic  # noqa: E402
 from qa_output import Output, add_verbose  # noqa: E402
-from qa_judge_rules import LOOP_ENDED, LOOP_PASSED, AdherenceMissing, judge  # noqa: E402
-from qa_policy import load_policy  # noqa: E402
+from qa_judge_rules import LOOP_BLOCKED, LOOP_ENDED, LOOP_PASSED, AdherenceMissing, judge  # noqa: E402
+from qa_policy import load_automation_policy, load_policy  # noqa: E402
 from qa_run_rules import check_run  # noqa: E402
 from qa_schema_lite import SchemaLiteError, load_schema  # noqa: E402
 
@@ -111,10 +114,27 @@ class _RoundBook:
         if self._previous is not None and _changed(self._previous, current):
             raise Rejected("ledger changed since the last judgment: record the complement round (--record-round)")
 
+    def interrupted(self, current: dict) -> bool:
+        """The ledger holds one round more than the previous judgment saw, equal to the round --record-round
+        writes now: the last --record-round wrote the ledger but not qa-judgment.json (completed by this call)."""
+        rounds = self._ledger["judge_rounds"]
+        if self._previous is None or not rounds:
+            return False
+        if canonical_sha256(rounds[:-1]) != self._previous["judge_rounds_sha256"] or not _changed(self._previous, current):
+            return False
+        expected = {"round": len(rounds), "score_before": self._previous["score"],
+                    "score_after": current["score"], "added": rounds[-1]["added"]}
+        if self._resume():  # raises when no round may follow the previous judgment
+            expected["resume"] = True
+        return bool(expected["added"]) and rounds[-1] == expected
+
     def _resume(self) -> bool:
         state = self._previous["loop"]["state"]
         if state == LOOP_PASSED:
             raise Rejected("previous judgment passed judge.min_score: no complement round allowed")
+        if state == LOOP_BLOCKED:
+            raise Rejected("previous judgment: verdict Blocked with no actionable gap: no complement round "
+                           "(Q10 outcome blocked)")
         if state != LOOP_ENDED:
             return False
         if _latest_below_min_answer(self._run) != RESUME_ANSWER:
@@ -145,6 +165,31 @@ def _judge_once(ledger: dict, plan: dict, blocked: list[str], policy) -> dict:
         raise Rejected(*(f"adherence decision missing for {pair}" for pair in exc.pairs)) from exc
 
 
+def spec_roots(run: dict, repo: Path, e2e_root: str | None) -> list[Path]:
+    """Where cited spec paths (relative to the E2E root) live: the run's registered worktrees first (whole-repo
+    worktree: its e2e_root subfolder), then e2e_root in the project checkout."""
+    roots = []
+    for item in run["created_resources"]:
+        if item["kind"] != "worktree" or "repo_root" not in item:
+            continue
+        base = repo / item["repo_root"] / item["id"]
+        roots.append(base)
+        if e2e_root and item["repo_root"] == ".":
+            roots.append(base / e2e_root)
+    return roots + ([repo / e2e_root] if e2e_root else [])
+
+
+def _require_asserting_spec_lines(ledger: dict, run: dict, args: argparse.Namespace) -> None:
+    adherence = ledger.get("adherence", [])
+    if not any(cite["kind"] == "spec_line" for item in adherence for cite in item.get("cites", [])):
+        return
+    repo = Path(args.repo).resolve()
+    e2e_root = load_automation_policy(Path(args.profile), repo).e2e_root
+    problems = spec_line_problems(adherence, spec_roots(run, repo, e2e_root))
+    if problems:
+        raise Rejected(*problems)
+
+
 def run(args: argparse.Namespace) -> dict:
     policy = load_policy(Path(args.profile), Path(args.repo).resolve())
     run_dir = Path(args.run_dir)
@@ -156,13 +201,15 @@ def run(args: argparse.Namespace) -> dict:
     if checked.plan is None:
         raise Rejected("plan.yml required: the judge reads areas and waivers")
     ledger, blocked = checked.ledger, checked.report.blocked_reasons
+    _require_asserting_spec_lines(ledger, run, args)
     current = _judge_once(ledger, checked.plan, blocked, policy)
     book = _RoundBook(run, ledger, _previous_judgment(run_dir, ledger["run_id"]))
-    if args.record_round:
+    interrupted = book.interrupted(current)  # last --record-round wrote its ledger round, not the judgment
+    if args.record_round and not interrupted:
         ledger["judge_rounds"].append(book.new_round(current, args.added))
         current = _judge_once(ledger, checked.plan, blocked, policy)
         write_json_atomic(run_dir / LEDGER_FILE, ledger)
-    else:
+    elif not interrupted:
         book.check_unrecorded(current)
     write_json_atomic(run_dir / JUDGMENT_FILE, current)
     return current

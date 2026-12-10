@@ -32,6 +32,7 @@ from qa_judge_rules import (  # noqa: E402  (qa_fixtures puts scripts/ on sys.pa
     DIMENSIONS,
     SPEC_FIX_CREDIT,
     AdherenceMissing,
+    Gap,
     judge,
     loop_state,
 )
@@ -218,7 +219,7 @@ class DimensionTests(unittest.TestCase):
         self.assertTrue(result["missing_for_10"])
         self.assertFalse(any(gap["actionable"] for gap in result["missing_for_10"]))
         self.assertEqual((result["actionable_gaps"], result["blocked_reasons"]), (0, ["environment.health is failed"]))
-        self.assertEqual(result["loop"]["state"], "ended_below_min")
+        self.assertEqual(result["loop"]["state"], "blocked")  # no below_min_score pause: Q10 outcome blocked
 
     def test_score_uses_profile_weights(self):
         ledger = _ledger([("AC-1", "low")], [_scenario("S-1", ["AC-1"], data_source="response_intercept")])
@@ -237,19 +238,55 @@ class ScoreRoundingTests(unittest.TestCase):
 
 
 class LoopStateTests(unittest.TestCase):
+    @staticmethod
+    def _gaps(count: int, dimension: str = "depth", actionable: bool = True) -> list[Gap]:
+        return [Gap(dimension, f"AC-{n}", "gap", actionable) for n in range(1, count + 1)]
+
     def test_rows(self):
         gain = [{"round": 1, "score_before": 7, "score_after": 8, "added": ["S-2"]}]
         flat = [{"round": 1, "score_before": 8, "score_after": 8, "added": ["S-2"]}]
         cases = [
-            ((8.5, 8.5, 3, flat), "passed", "score 8.5 >= judge.min_score 8.5"),
-            ((8.49, 8.5, 0, gain), "ended_below_min", "no actionable gap left"),
-            ((8.0, 8.5, 2, flat), "ended_below_min", "round 1 raised no score"),
-            ((8.0, 8.5, 2, gain), "complement", "2 actionable gap(s): plan only those (Q4-Q7b)"),
-            ((8.0, 8.5, 1, []), "complement", "1 actionable gap(s): plan only those (Q4-Q7b)"),
+            ((8.5, 8.5, self._gaps(3), flat), "passed", "score 8.5 >= judge.min_score 8.5"),
+            ((8.49, 8.5, self._gaps(1, actionable=False), gain), "ended_below_min", "no actionable gap left"),
+            ((8.0, 8.5, self._gaps(2), flat), "ended_below_min", "round 1 raised no score"),
+            ((8.0, 8.5, self._gaps(2), gain), "complement", "2 actionable gap(s): plan only those (Q4-Q7b)"),
+            ((8.0, 8.5, self._gaps(1), []), "complement", "1 actionable gap(s): plan only those (Q4-Q7b)"),
         ]
         for args, state, reason in cases:
-            with self.subTest(args=args[:3]):
+            with self.subTest(args=args[:2]):
                 self.assertEqual(loop_state(*args), {"state": state, "reason": reason})
+
+    def test_ac_without_proof_never_passes(self):
+        """Score above the minimum is not enough while an AC has no executed adherent scenario."""
+        lead = "AC-1 without an executed adherent scenario (score 9.2 >= min not enough): "
+        unproven = self._gaps(1, "coverage")
+        self.assertEqual(loop_state(9.2, 8.5, unproven, []),
+                         {"state": "complement", "reason": lead + "1 actionable gap(s): plan only those (Q4-Q7b)"})
+        blocked_cover = self._gaps(1, "coverage", actionable=False) + self._gaps(2)
+        self.assertEqual(loop_state(9.2, 8.5, blocked_cover, []),
+                         {"state": "ended_below_min", "reason": lead + "no actionable gap left"})
+
+    def test_verdict_blocked_without_actionable_gap_is_its_own_state(self):
+        reason = "verdict Blocked and no gap a complement round can close: no below_min_score pause, Q10 outcome blocked"
+        self.assertEqual(loop_state(1.0, 8.5, self._gaps(2, actionable=False), [], True),
+                         {"state": "blocked", "reason": reason})
+        self.assertEqual(loop_state(9.0, 8.5, [], [], True)["state"], "blocked")
+        self.assertEqual(loop_state(1.0, 8.5, self._gaps(1), [], True)["state"], "complement")
+
+
+class AdherenceEffectTests(unittest.TestCase):
+    def test_critical_ac_with_non_adherent_scenarios_does_not_pass(self):
+        """Many critical ACs: one without proof barely moves the score; the loop still refuses to pass."""
+        criteria = [(f"AC-{n}", "critical") for n in range(1, 7)]
+        scenarios = [_scenario(f"S-{n}{kind[0]}", [f"AC-{n}"], kind) for n in range(1, 7)
+                     for kind in ("positive", "negative", "business_rule")]
+        for index, item in enumerate(scenarios, start=1):
+            item["id"] = f"S-{index}"
+        non_adherent = {(f"S-{n}", "AC-1"): "asserts the wrong field" for n in (1, 2, 3)}
+        result = judge(_ledger(criteria, scenarios, non_adherent), _plan(scenarios), [], QaPolicy())
+        self.assertGreaterEqual(result["score"], 8.5)
+        self.assertEqual(result["loop"]["state"], "complement")
+        self.assertIn("AC-1 without an executed adherent scenario", result["loop"]["reason"])
 
 
 def _read(path: Path) -> dict:
@@ -320,6 +357,22 @@ class JudgeCliTests(unittest.TestCase):
         code, payload = run_gate(["--check-ledger", str(self.ledger_path)])
         self.assertEqual(code, 0, payload)
         self._assert_rejected(self._judge("--record-round"), "previous judgment passed judge.min_score")
+
+    def test_record_round_interrupted_before_the_judgment_is_completed(self):
+        """--record-round writes the ledger, then qa-judgment.json; a crash between them must not lock the run."""
+        before = (self.run_dir / "qa-judgment.json").read_bytes()
+        self._add_scenario("S-3", "negative")
+        code, recorded = self._judge("--record-round")
+        self.assertEqual(code, 0, recorded)
+        (self.run_dir / "qa-judgment.json").write_bytes(before)  # the judgment write never happened
+        for extra in ((), ("--record-round",)):
+            with self.subTest(extra=extra):
+                code, payload = self._judge(*extra)
+                self.assertEqual(code, 0, payload)
+                self.assertEqual(_read(self.run_dir / "qa-judgment.json")["rounds"], 1)
+                self.assertEqual((payload["rounds"], payload["loop"]["state"]), (1, "passed"))
+                self.assertEqual(len(_read(self.ledger_path)["judge_rounds"]), 1)
+                (self.run_dir / "qa-judgment.json").write_bytes(before)
 
     def test_explicit_added_items(self):
         ledger = _read(self.ledger_path)
@@ -501,6 +554,57 @@ class JudgeSyncTests(unittest.TestCase):
         self.assertIn(f"passed after ≥1 `spec_fix` run {SPEC_FIX_CREDIT:g}", text)
         for dimension in DIMENSIONS:
             self.assertIn(f"| `{dimension}` |", text)
+
+
+SPEC = "cypress/e2e/save.cy.ts"
+WORKTREE = ".worktrees/qa-42-20261124t1200z-e2e"
+
+
+class SpecLineCiteTests(unittest.TestCase):
+    """A spec_line citation must point at an asserting line of a spec the scenario ran (run worktree)."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def _setup(self, spec_text: str | None, line: int = 2) -> tuple[Path, Path]:
+        root = self.root
+
+        def cite_spec_line(ledger, run_dir):
+            junit = f'<testsuite name="records" file="{SPEC}"><testcase name="save @S-1 @AC-1"/></testsuite>'.encode()
+            (run_dir / "results" / "run-1.xml").write_bytes(junit)
+            scenario = ledger["scenarios"][0]
+            scenario["evidence"][0]["sha256"] = sha256_bytes(junit)
+            scenario["history"][0]["spec"] = SPEC
+            ledger["adherence"][0]["cites"] = [{"kind": "spec_line", "ref": f"{SPEC}:{line}"}]
+            if spec_text is not None:
+                target = root / "e2e" / WORKTREE / SPEC
+                target.parent.mkdir(parents=True)
+                target.write_text(spec_text, encoding="utf-8")
+
+        def register_worktree(run):
+            run["created_resources"].append({"kind": "worktree", "id": WORKTREE, "created_at": "2026-11-24T12:00:00Z",
+                                             "created_by_phase": "Q6", "via": "agent", "repo_root": "e2e"})
+
+        return write_publishable_run(root, ledger_mutate=cite_spec_line, run_mutate=register_worktree)
+
+    def test_asserting_line_accepted(self):
+        _profile, run_dir = self._setup("cy.visit('/records')\ncy.get('#row').should('exist')\n")
+        self.assertTrue((run_dir / "qa-judgment.json").is_file())
+
+    def test_line_without_assertion_or_missing_file_refused(self):
+        cases = {"no assertion": ("cy.visit('/records')\ncy.get('#row').click()\n", "line has no assertion"),
+                 "missing file": (None, "spec file not found in the run's E2E worktree")}
+        for name, (text, reason) in cases.items():
+            with self.subTest(case=name), self.assertRaises(AssertionError) as raised:
+                self._tmp.cleanup()
+                self._tmp = tempfile.TemporaryDirectory()
+                self.root = Path(self._tmp.name)
+                self._setup(text)
+            self.assertIn(f"adherence S-1/AC-1 spec_line {SPEC}:2: {reason}", str(raised.exception))
 
 
 if __name__ == "__main__":

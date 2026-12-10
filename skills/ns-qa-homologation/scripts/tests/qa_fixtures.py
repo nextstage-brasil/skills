@@ -399,8 +399,10 @@ def publishable_ledger(run_dir: Path) -> dict:
     ledger["findings"] = []
     ledger["judge_rounds"] = []
     ledger["adherence"] = [
-        {"scenario": "S-1", "ac": "AC-1", "adherent": True, "reason": "asserts the stored record"},
-        {"scenario": "S-2", "ac": "AC-2", "adherent": True, "reason": "screenshot shows the record in the list"},
+        {"scenario": "S-1", "ac": "AC-1", "adherent": True, "reason": "asserts the stored record",
+         "cites": [{"kind": "junit_case", "ref": "results/run-1.xml"}]},
+        {"scenario": "S-2", "ac": "AC-2", "adherent": True, "reason": "screenshot shows the record in the list",
+         "cites": [{"kind": "evidence", "ref": "evidence/S-2-01-error.png"}]},
     ]
     return ledger
 
@@ -426,6 +428,21 @@ def publishable_run_json() -> dict:
     }
 
 
+def acceptance_yml_for(ledger: dict) -> str:
+    """acceptance.yml whose criteria equal the ledger copy (the gate compares id, text, source, criticality)."""
+    lines = ["acceptance_version: 1", f"issue: {ledger['issue']['dev']}", "criteria:"]
+    for item in ledger["criteria"]:
+        lines += [f"  - id: {item['id']}", f"    text: {json.dumps(item['text'])}", f"    source: {item['source']}",
+                  f"    criticality: {item['criticality']}", "    ambiguity: clear", '    origin: "issue description"']
+        if item["source"] == "derived":
+            lines.append('    assumption: "derived for the fixture"')
+    return "\n".join(lines) + "\n"
+
+
+def write_acceptance_for(run_dir: Path, ledger: dict) -> None:
+    (run_dir / "acceptance.yml").write_text(acceptance_yml_for(ledger), encoding="utf-8")
+
+
 def write_publishable_run(root: Path, ledger_mutate=None, run_mutate=None,
                           profile_replacements: dict[str, str] | None = None) -> tuple[Path, Path]:
     """Repo + profile (L2) + run dir with ledger, plan, run.json, verdict.json, qa-judgment.json, report.md."""
@@ -438,6 +455,7 @@ def write_publishable_run(root: Path, ledger_mutate=None, run_mutate=None,
         ledger_mutate(ledger, run_dir)
     write_ledger(run_dir, ledger)
     (run_dir / "plan.yml").write_text(PUBLISHABLE_PLAN_YML, encoding="utf-8")
+    write_acceptance_for(run_dir, ledger)
     run = publishable_run_json()
     run["profile_sha256"] = sha256_bytes(profile.read_bytes())
     if run_mutate:

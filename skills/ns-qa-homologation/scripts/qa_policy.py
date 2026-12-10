@@ -78,6 +78,7 @@ class QaPolicy:
     max_per_comment: int = MAX_ATTACHMENTS_PER_COMMENT
     status_source: str = "docs/context/gitlab-sync-config.md"
     status_result: dict = field(default_factory=dict)
+    qa_running: str | None = None  # tracker.status_sync.qa_running: the only status Q9 may overwrite
     qa_issues_mode: str = "separate_project"
     language: str = REPORT_LANGUAGE
     comment_visibility: str = COMMENT_VISIBILITY
@@ -99,6 +100,7 @@ class QaPolicy:
             max_per_comment=(tracker.get("attachments") or {}).get("max_per_comment", MAX_ATTACHMENTS_PER_COMMENT),
             status_source=tracker["status_source"],
             status_result=dict(tracker.get("status_result") or {}),
+            qa_running=(tracker.get("status_sync") or {}).get("qa_running"),
             qa_issues_mode=tracker["qa_issues"]["mode"],
             language=data["language"],
             comment_visibility=tracker.get("comment_visibility", COMMENT_VISIBILITY),

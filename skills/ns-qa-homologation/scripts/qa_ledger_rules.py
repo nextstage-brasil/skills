@@ -14,6 +14,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Callable
 
+from qa_cites import decision_problems
 from qa_common import (
     EXECUTED_STATUSES,
     JUNIT_KIND,
@@ -24,8 +25,9 @@ from qa_common import (
     evidence_path_problem,
     find_duplicates,
     load_json,
+    version_tuple,
 )
-from qa_junit_rules import ScenarioResult, load_junit, map_cases, scenario_result
+from qa_junit_rules import JunitCase, ScenarioResult, load_junit, map_cases, scenario_result
 from qa_schema_lite import SchemaLite
 from qa_triage_rules import PRODUCT_MIN_REPRODUCTIONS, STOP_RUN, Decision, TriageError, replay
 
@@ -37,6 +39,20 @@ _NO_TOOL = "none"
 _NEEDS_RUNS = {"FLAKY", "PRODUCT"}  # classes only a replayed history can assign
 _PLAN_FIELDS = ("lane", "type", "covers")  # scenario fields the ledger must keep from plan.yml
 _JUDGE_KEYS = ("judge_rounds", "adherence")  # Q7b records; never part of what the verdict judged
+_CRITERION_FIELDS = ("text", "source", "criticality")  # ledger criteria copy acceptance.yml on these
+# Reserved skeleton reason (execution-lanes.md): a scenario still carrying it never ran; Q6 is not closed.
+_PENDING_EXECUTION = "pending execution"
+# Rules added by a skill version apply to runs created by it or later (run.json skill_version).
+_FAILURE_SINCE = "0.7.0"  # failed runs state what was observed
+_FINDING_RULES_SINCE = "0.8.0"  # finding class enum, PRODUCT finding class, severity floor
+_CITES_SINCE = "0.8.0"  # adherent decisions cite their proof
+DELIVERY_DEFECT = "delivery_defect"
+_PRE_EXISTING = "pre_existing"
+_FINDING_CLASSES = (DELIVERY_DEFECT, _PRE_EXISTING, "environment", "test_data", "other")
+_SEVERITY_RANK = {"low": 0, "medium": 1, "high": 2, "blocker": 3}
+# Minimum severity of a confirmed delivery defect (fail + PRODUCT) by the highest criticality it covers.
+_SEVERITY_FLOOR = {"critical": "blocker", "high": "high"}
+_CRITICALITY_ORDER = ("critical", "high", "medium", "low")
 
 
 def ledger_fingerprint(ledger: dict) -> str:
@@ -44,11 +60,27 @@ def ledger_fingerprint(ledger: dict) -> str:
     return canonical_sha256({key: value for key, value in ledger.items() if key not in _JUDGE_KEYS})
 
 
+@dataclass(frozen=True)
+class CommitMatch:
+    """How the deployed commit relates to the MR commit: exact, ancestor (qa_commit_ancestry.py proof), or None
+    (no MR / unproven: the run is Blocked). retouched_files = MR files changed again after the MR commit."""
+
+    match: str | None = None
+    commits_ahead: int | None = None
+    retouched_files: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict:
+        return {"match": self.match, "commits_ahead": self.commits_ahead,
+                "retouched_files": list(self.retouched_files)}
+
+
 @dataclass
 class LedgerReport:
     errors: list[str] = field(default_factory=list)
     blocked_reasons: list[str] = field(default_factory=list)
     plan_checked: bool = False
+    acceptance_checked: bool = False
+    commit: CommitMatch = field(default_factory=CommitMatch)
 
     def as_dict(self) -> dict:
         return {
@@ -57,6 +89,8 @@ class LedgerReport:
             "blocked": bool(self.blocked_reasons),
             "blocked_reasons": self.blocked_reasons,
             "plan_checked": self.plan_checked,
+            "acceptance_checked": self.acceptance_checked,
+            "commit": self.commit.as_dict(),
         }
 
 
@@ -65,7 +99,13 @@ class _LedgerContext:
     ledger: dict
     run_dir: Path
     plan: dict | None
-    require_failure: bool = False  # run created by 0.7.0+: every failed run states what was observed
+    acceptance: dict | None = None
+    run_version: str | None = None  # run.json skill_version (None = run created before 0.7.0)
+
+    def since(self, version: str) -> bool:
+        """Run created by skill `version` or later: that version's rules apply."""
+        recorded = version_tuple(self.run_version)
+        return recorded is not None and recorded >= version_tuple(version)
 
     @property
     def criteria_ids(self) -> list[str]:
@@ -90,20 +130,28 @@ class _LedgerContext:
         return results
 
     @cached_property
-    def junit_results(self) -> dict[str, dict[str, ScenarioResult] | str]:
-        """Per cited JUnit source: {scenario id: what that file says}, or why it cannot be read."""
-        sources = {
-            attempt["source"] for scenario in self.scenarios for attempt in scenario["history"] if "source" in attempt
-        }
-        results: dict[str, dict[str, ScenarioResult] | str] = {}
+    def _junit_cases(self) -> dict[str, dict[str, list[JunitCase]] | str]:
+        """Per JUnit file cited by a run or a scenario: {scenario id: its test cases}, or why it cannot be read."""
+        sources = {attempt["source"] for scenario in self.scenarios for attempt in scenario["history"]
+                   if "source" in attempt}
+        sources |= {entry["path"] for scenario in self.scenarios for entry in scenario["evidence"]
+                    if entry["kind"] == JUNIT_KIND}
+        cases: dict[str, dict[str, list[JunitCase]] | str] = {}
         for source in sorted(sources):
             try:
-                per_scenario, _unmapped = map_cases(load_junit(self.run_dir, source), self.scenarios)
+                cases[source] = map_cases(load_junit(self.run_dir, source), self.scenarios)[0]
             except (Rejected, InvalidInput) as exc:
-                results[source] = "; ".join(exc.errors)
-                continue
-            results[source] = {key: scenario_result(cases) for key, cases in per_scenario.items()}
-        return results
+                cases[source] = "; ".join(exc.errors)
+        return cases
+
+    def cases_of(self, source: str) -> dict[str, list[JunitCase]] | str:
+        return self._junit_cases.get(source, f"{source} not cited by the ledger")
+
+    @cached_property
+    def junit_results(self) -> dict[str, dict[str, ScenarioResult] | str]:
+        """Per cited JUnit source: {scenario id: what that file says}, or why it cannot be read."""
+        return {source: per if isinstance(per, str) else {key: scenario_result(cases) for key, cases in per.items()}
+                for source, per in self._junit_cases.items()}
 
 
 _Check = Callable[[_LedgerContext], list[str]]
@@ -230,7 +278,7 @@ def _source_problem(ctx: _LedgerContext, scenario: dict, attempt: dict, cited: s
 def _failure_problem(ctx: _LedgerContext, attempt: dict) -> str | None:
     if attempt["outcome"] != "fail" and "failure" in attempt:
         return "failure on a passed run"
-    if ctx.require_failure and attempt["outcome"] == "fail" and "failure" not in attempt:
+    if ctx.since(_FAILURE_SINCE) and attempt["outcome"] == "fail" and "failure" not in attempt:
         return "failed run without failure (what was observed: JUnit message or browser observation)"
     return None
 
@@ -282,6 +330,16 @@ def _triage_consistency(ctx: _LedgerContext) -> list[str]:
     return errors
 
 
+def _pending_execution(ctx: _LedgerContext) -> list[str]:
+    """The ledger skeleton is not an execution: the reserved reason means Q6 never reached the scenario."""
+    return [
+        f"/scenarios/{scenario['id']}: not_run_reason '{_PENDING_EXECUTION}' is the untouched skeleton: run the "
+        "scenario, or record why it was not run (blocked_reason / another not_run_reason)"
+        for scenario in ctx.scenarios
+        if scenario["status"] == "not_run" and scenario.get("not_run_reason", "").strip().lower() == _PENDING_EXECUTION
+    ]
+
+
 def _replayed_reproductions(ctx: _LedgerContext, scenario_id: str) -> int | None:
     decision = ctx.replays[scenario_id]
     return decision.counters["reproductions"] if isinstance(decision, Decision) else None
@@ -317,6 +375,51 @@ def _findings_consistency(ctx: _LedgerContext) -> list[str]:
     return errors
 
 
+def _severity_floor(covers: list[str], criteria: dict[str, dict]) -> tuple[str, str] | None:
+    """(minimum severity, AC that sets it) of a confirmed defect on a scenario covering `covers`; None = no floor."""
+    ranked = sorted((ac for ac in covers if ac in criteria),
+                    key=lambda ac: _CRITICALITY_ORDER.index(criteria[ac]["criticality"]))
+    if not ranked or criteria[ranked[0]]["criticality"] not in _SEVERITY_FLOOR:
+        return None
+    return _SEVERITY_FLOOR[criteria[ranked[0]]["criticality"]], ranked[0]
+
+
+def _confirmed_defect_problems(finding: dict, scenario: dict, criteria: dict[str, dict]) -> list[str]:
+    """A finding on a fail/PRODUCT scenario is a delivery defect (or pre_existing with proof) at or above the floor
+    its criteria set: the class name never decides between Not homologated and With reservations."""
+    where = f"/findings/{finding['id']}"
+    if finding["class"] == _PRE_EXISTING:
+        return []
+    if finding["class"] != DELIVERY_DEFECT:
+        return [f"{where}: class {finding['class']} on {scenario['id']} (fail, PRODUCT): a confirmed product defect is "
+                f"{DELIVERY_DEFECT}, or {_PRE_EXISTING} with proof that it predates the MR"]
+    floor = _severity_floor(scenario["covers"], criteria)
+    if floor and _SEVERITY_RANK[finding["severity"]] < _SEVERITY_RANK[floor[0]]:
+        return [f"{where}: severity {finding['severity']} below {floor[0]}: a confirmed defect on "
+                f"{criteria[floor[1]]['criticality']} {floor[1]} is at least {floor[0]}"]
+    return []
+
+
+def _finding_rules(ctx: _LedgerContext) -> list[str]:
+    """Finding class from a closed list (failure-triage.md); confirmed defects classed and rated by rule."""
+    if not ctx.since(_FINDING_RULES_SINCE):
+        return []
+    scenarios = {item["id"]: item for item in ctx.scenarios}
+    criteria = {item["id"]: item for item in ctx.ledger["criteria"]}
+    errors = []
+    for finding in ctx.ledger["findings"]:
+        where = f"/findings/{finding['id']}"
+        if finding["class"] not in _FINDING_CLASSES:
+            errors.append(f"{where}: class {finding['class']} not one of {', '.join(_FINDING_CLASSES)}")
+        if finding["class"] == _PRE_EXISTING and not finding.get("proof"):
+            errors.append(f"{where}: class {_PRE_EXISTING} needs proof (defect reproduced on the MR base commit, or "
+                          "the issue that already reports it)")
+        scenario = scenarios.get(finding["scenario"])
+        if scenario is not None and (scenario["status"], scenario["triage"]) == ("fail", "PRODUCT"):
+            errors.extend(_confirmed_defect_problems(finding, scenario, criteria))
+    return errors
+
+
 def _judge_rounds_sequence(ctx: _LedgerContext) -> list[str]:
     """Rounds numbered 1..n, chained scores; after a round without gain only a human-resumed round may follow."""
     rounds = ctx.ledger["judge_rounds"]
@@ -349,6 +452,8 @@ def _adherence_consistency(ctx: _LedgerContext) -> list[str]:
             errors.append(f"{where}: {item['scenario']} does not cover {item['ac']}")
         if scenario["status"] not in EXECUTED_STATUSES:
             errors.append(f"{where}: {item['scenario']} is {scenario['status']}; only executed scenarios are judged")
+        if ctx.since(_CITES_SINCE) or "cites" in item:
+            errors.extend(f"{where}: {problem}" for problem in decision_problems(item, scenario, ctx.cases_of))
     return errors
 
 
@@ -377,8 +482,27 @@ def _plan_match(ctx: _LedgerContext) -> list[str]:
     return errors
 
 
+def _acceptance_match(ctx: _LedgerContext) -> list[str]:
+    """Ledger criteria = acceptance.yml criteria (id, text, source, criticality): a copy edit never moves the verdict."""
+    if ctx.acceptance is None:
+        return []
+    expected = {item["id"]: item for item in ctx.acceptance["criteria"]}
+    recorded = {item["id"]: item for item in ctx.ledger["criteria"]}
+    errors = [f"/criteria: {key} in acceptance.yml but not in ledger" for key in expected if key not in recorded]
+    errors.extend(f"/criteria/{key}: not in acceptance.yml" for key in recorded if key not in expected)
+    for key in expected.keys() & recorded.keys():
+        errors.extend(
+            f"/criteria/{key}: {name} {recorded[key][name]!r} but acceptance.yml says {expected[key][name]!r} "
+            "(copy criteria from acceptance.yml; change them there, at Q2)"
+            for name in _CRITERION_FIELDS
+            if recorded[key][name] != expected[key][name]
+        )
+    return errors
+
+
 _CROSS_CHECKS: tuple[_Check, ...] = (
     _unique_ids,
+    _acceptance_match,
     _plan_match,
     _known_covers,
     _every_criterion_covered,
@@ -388,6 +512,8 @@ _CROSS_CHECKS: tuple[_Check, ...] = (
     _triage_replay,
     _triage_consistency,
     _findings_consistency,
+    _finding_rules,
+    _pending_execution,
     _judge_rounds_sequence,
     _adherence_consistency,
     _mock_reason_consistency,
@@ -399,19 +525,37 @@ def _commits_match(left: str, right: str) -> bool:
     return left.startswith(right) or right.startswith(left)
 
 
-def _ancestry_proves(run_dir: Path, env_commit: str, mr_commit: str) -> bool:
-    """RUN_DIR/commit-ancestry.json (qa_commit_ancestry.py) names exactly these two commits and says mr is an ancestor."""
+def _ancestry_proof(run_dir: Path, env_commit: str, mr_commit: str) -> CommitMatch | None:
+    """RUN_DIR/commit-ancestry.json (qa_commit_ancestry.py) naming exactly these two commits, mr an ancestor of env."""
     try:
         proof = json.loads((run_dir / "commit-ancestry.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return False
-    return (isinstance(proof, dict) and proof.get("is_ancestor") is True
-            and proof.get("verified_with") == "git merge-base --is-ancestor"
-            and isinstance(proof.get("mr_commit"), str) and isinstance(proof.get("env_commit"), str)
-            and _commits_match(proof["mr_commit"], mr_commit) and _commits_match(proof["env_commit"], env_commit))
+        return None
+    valid = (isinstance(proof, dict) and proof.get("is_ancestor") is True
+             and proof.get("verified_with") == "git merge-base --is-ancestor"
+             and isinstance(proof.get("mr_commit"), str) and isinstance(proof.get("env_commit"), str)
+             and _commits_match(proof["mr_commit"], mr_commit) and _commits_match(proof["env_commit"], env_commit))
+    if not valid:
+        return None
+    ahead = proof.get("commits_ahead")
+    retouched = proof.get("retouched_files")
+    return CommitMatch(
+        match="ancestor",
+        commits_ahead=ahead if isinstance(ahead, int) and not isinstance(ahead, bool) else None,
+        retouched_files=tuple(item for item in retouched if isinstance(item, str)) if isinstance(retouched, list) else (),
+    )
 
 
-def _blocked_reasons(ctx: _LedgerContext) -> list[str]:
+def _commit_match(ctx: _LedgerContext) -> CommitMatch:
+    merge_request, environment = ctx.ledger["mr"], ctx.ledger["environment"]
+    if merge_request is None:
+        return CommitMatch()
+    if _commits_match(environment["commit"], merge_request["commit"]):
+        return CommitMatch(match="exact", commits_ahead=0)
+    return _ancestry_proof(ctx.run_dir, environment["commit"], merge_request["commit"]) or CommitMatch()
+
+
+def _blocked_reasons(ctx: _LedgerContext, commit: CommitMatch) -> list[str]:
     ledger = ctx.ledger
     reasons = [
         f"{scenario_id}: ENV retries exhausted; run stopped"
@@ -422,9 +566,7 @@ def _blocked_reasons(ctx: _LedgerContext) -> list[str]:
     merge_request = ledger["mr"]
     if merge_request is None:
         reasons.append("mr is null: deployed commit cannot be verified")
-    elif not _commits_match(environment["commit"], merge_request["commit"]) and not _ancestry_proves(
-        ctx.run_dir, environment["commit"], merge_request["commit"]
-    ):
+    elif commit.match is None:
         reasons.append(
             f"environment.commit {environment['commit']} != mr.commit {merge_request['commit']}"
         )
@@ -446,15 +588,17 @@ def load_valid_ledger(path: Path, schema: SchemaLite) -> dict:
 
 
 def check_ledger(ledger: object, run_dir: Path, schema: SchemaLite, plan: dict | None = None,
-                 require_failure: bool = False) -> LedgerReport:
-    """Evidence/JUnit paths are relative to run_dir. plan = schema-valid plan.yml of the run, when present.
-    require_failure = run created by 0.7.0+ (failed runs must carry `failure`)."""
+                 acceptance: dict | None = None, run_version: str | None = None) -> LedgerReport:
+    """Evidence/JUnit paths are relative to run_dir. plan / acceptance = schema-valid plan.yml / acceptance.yml of the
+    run, when present. run_version = run.json skill_version: rules added by a version apply from it on."""
     report = LedgerReport(errors=schema.validate(ledger))
     if report.errors:
         return report
-    ctx = _LedgerContext(ledger=ledger, run_dir=run_dir, plan=plan, require_failure=require_failure)
+    ctx = _LedgerContext(ledger=ledger, run_dir=run_dir, plan=plan, acceptance=acceptance, run_version=run_version)
     report.plan_checked = plan is not None
+    report.acceptance_checked = acceptance is not None
     for check in _CROSS_CHECKS:
         report.errors.extend(check(ctx))
-    report.blocked_reasons = _blocked_reasons(ctx)
+    report.commit = _commit_match(ctx)
+    report.blocked_reasons = _blocked_reasons(ctx, report.commit)
     return report

@@ -58,15 +58,26 @@ def _plan_gate_passed(run_dir: Path) -> bool:
     )
 
 
-def run_plan_for_ledger(run_dir: Path) -> tuple[dict | None, list[str]]:
-    """plan.yml of the run (None when absent) + its errors; required once run.json shows Q4 passed."""
-    path = run_dir / PLAN_FILE
+def _q4_artifact(run_dir: Path, name: str, schema: str) -> tuple[dict | None, list[str]]:
+    """Schema-valid Q2/Q4 artifact of the run (None when absent) + its errors; required once run.json shows Q4
+    passed."""
+    path = run_dir / name
     if not path.exists():
         missing = _plan_gate_passed(run_dir)
-        return None, ([f"{PLAN_FILE} missing but {RUN_FILE} shows Q4 passed"] if missing else [])
-    plan = read_yaml(path)
-    errors = load_schema(TEMPLATES / "qa-plan.schema.json").validate(plan)
-    return (None, [f"{PLAN_FILE} {error}" for error in errors]) if errors else (plan, [])
+        return None, ([f"{name} missing but {RUN_FILE} shows Q4 passed"] if missing else [])
+    data = read_yaml(path)
+    errors = load_schema(TEMPLATES / schema).validate(data)
+    return (None, [f"{name} {error}" for error in errors]) if errors else (data, [])
+
+
+def run_plan_for_ledger(run_dir: Path) -> tuple[dict | None, list[str]]:
+    """plan.yml of the run (None when absent) + its errors; required once run.json shows Q4 passed."""
+    return _q4_artifact(run_dir, PLAN_FILE, "qa-plan.schema.json")
+
+
+def _run_acceptance_for_ledger(run_dir: Path) -> tuple[dict | None, list[str]]:
+    """acceptance.yml of the run (None when absent) + its errors; required once run.json shows Q4 passed."""
+    return _q4_artifact(run_dir, ACCEPTANCE_FILE, "qa-acceptance.schema.json")
 
 
 @dataclass(frozen=True)
@@ -82,19 +93,27 @@ def evidence_folder(run: dict) -> str | None:
     return f"{folders[0]}/evidence" if folders else None
 
 
+def _run_skill_version(run_dir: Path) -> str | None:
+    """run.json skill_version of the run (None: no run.json, or a run created before 0.7.0)."""
+    path = run_dir / RUN_FILE
+    run = read_json(path, RUN_FILE) if path.is_file() else None
+    version = run.get("skill_version") if isinstance(run, dict) else None
+    return version if isinstance(version, str) else None
+
+
 def run_created_since(run_dir: Path, version: str) -> bool:
     """run.json of the run records skill_version `version` or later (absent run.json / older run: False)."""
-    path = run_dir / RUN_FILE
-    return path.is_file() and created_since(read_json(path, RUN_FILE), version)
+    return created_since({"skill_version": _run_skill_version(run_dir)}, version)
 
 
 def checked_ledger(path: Path, run_dir: Path) -> CheckedLedger:
-    """Ledger with the Q6 gate rules (--check-ledger), plan.yml included when present/required."""
+    """Ledger with the Q6 gate rules (--check-ledger), plan.yml + acceptance.yml included when present/required."""
     ledger = read_json(path, "ledger")
     plan, plan_errors = run_plan_for_ledger(run_dir)
+    acceptance, acceptance_errors = _run_acceptance_for_ledger(run_dir)
     report = check_ledger(ledger, run_dir, load_schema(TEMPLATES / "qa-ledger.schema.json"), plan,
-                          require_failure=run_created_since(run_dir, CARD_FIELDS_SINCE))
-    report.errors[:0] = plan_errors
+                          acceptance=acceptance, run_version=_run_skill_version(run_dir))
+    report.errors[:0] = plan_errors + acceptance_errors
     return CheckedLedger(ledger=ledger, plan=plan, report=report)
 
 

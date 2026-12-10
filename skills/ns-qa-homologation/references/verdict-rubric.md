@@ -18,11 +18,11 @@ Worst status among covering scenarios: `fail` > `blocked` > `not_run` > `flaky` 
 | - | ------- | --------- |
 | 1 | `blocked` | Ledger `blocked_reasons`: `mr: null`, env commit ≠ `mr.commit` (unless `commit-ancestry.json` proves `mr.commit` is an ancestor of the env commit), env health not ok, ENV retries exhausted |
 | 2 | `not_homologated` | Any critical AC `fail` **or** finding `blocker`/`high` with class `delivery_defect` |
-| 3 | `blocked` | Any critical AC `blocked`/`not_run` **or** blocked scenarios / all scenarios > `verdict.blocked_scenario_ratio` |
+| 3 | `blocked` | Any critical AC `blocked`/`not_run` **or** (`blocked` + `not_run` scenarios) / all scenarios > `verdict.blocked_scenario_ratio` |
 | 4 | `with_reservations` | Any reservation or cap (below) |
 | 5 | `homologated` | None of the above |
 
-**Reservations:** non-critical AC not `pass` (incl. `flaky`); any finding not in row 2. **Caps** (max With reservations; fixed, not profile keys): critical AC `flaky`; critical AC `source: derived`; `execution.runner: none` with any critical AC.
+**Reservations:** non-critical AC not `pass` (incl. `flaky`); any finding not in row 2. Finding `class` + severity floor: `failure-triage.md` (runs 0.8.0+). **Caps** (max With reservations; fixed, not profile keys): critical AC `flaky`; critical AC `source: derived`; `execution.runner: none` with any critical AC; deployed build ahead of MR commit and a later commit changes MR files again (`commit-ancestry.json` `retouched_files`, `environment.md`).
 
 Mocked data (`data_source` ≠ `real`) never caps: listed in `mocked` (+ `mock_reason`); report + comment show it apart.
 
@@ -49,6 +49,7 @@ Mocked data (`data_source` ≠ `real`) never caps: listed in `mocked` (+ `mock_r
 | `criteria[]` | `{id, criticality, source, status, credit, scenarios}` |
 | `missing_for_100[]` | Everything below 100%, from ledger: `{ac, scenario, reason}` — `blocked_reasons`, derived AC with credit, each non-`pass` covering scenario (status, triage, reason), each finding |
 | `mocked[]` | `{scenario, covers, data_source[, mock_reason]}` |
+| `commit` | `{match: exact\|ancestor\|null, commits_ahead, retouched_files}` — how deployed build relates to MR commit |
 | `ledger_fingerprint` | sha256 of ledger minus Q7b records (`adherence`, `judge_rounds`) |
 
 Re-run after any ledger change (complement round). Q9 recomputes and refuses a stale/edited `verdict.json`.

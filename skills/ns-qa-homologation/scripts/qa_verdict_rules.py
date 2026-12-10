@@ -11,7 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from qa_common import id_key, round_half_up
-from qa_ledger_rules import ledger_fingerprint
+from qa_ledger_rules import DELIVERY_DEFECT, CommitMatch, ledger_fingerprint
 from qa_policy import QaPolicy
 
 VERDICTS = ("homologated", "with_reservations", "not_homologated", "blocked")
@@ -20,8 +20,7 @@ AC_STATUS_ORDER = ("fail", "blocked", "not_run", "flaky", "pass")
 FLAKY_CREDIT = 0.5
 DERIVED_FACTOR = 0.5
 SEVERE_SEVERITIES = ("blocker", "high")
-DELIVERY_DEFECT = "delivery_defect"
-_UNBASED_STATUSES = ("blocked", "not_run")
+_UNBASED_STATUSES = ("blocked", "not_run")  # no basis to judge: both count in the blocked scenario ratio
 
 
 @dataclass(frozen=True)
@@ -114,18 +113,21 @@ def _mocked(ledger: dict) -> list[dict]:
 
 
 class _Rubric:
-    def __init__(self, ledger: dict, results: list[CriterionResult], blocked_reasons: list[str], policy: QaPolicy):
+    def __init__(self, ledger: dict, results: list[CriterionResult], blocked_reasons: list[str], policy: QaPolicy,
+                 commit: CommitMatch):
         self._ledger = ledger
         self._results = results
         self._blocked_reasons = blocked_reasons
         self._policy = policy
+        self._commit = commit
 
     def _critical(self, *statuses: str) -> list[CriterionResult]:
         return [item for item in self._results if item.criticality == "critical" and item.status in statuses]
 
     def blocked_ratio(self) -> float:
+        """Scenarios without a basis to judge (blocked or not run) / all scenarios."""
         scenarios = self._ledger["scenarios"]
-        return sum(1 for item in scenarios if item["status"] == "blocked") / len(scenarios)
+        return sum(1 for item in scenarios if item["status"] in _UNBASED_STATUSES) / len(scenarios)
 
     def _not_homologated(self) -> list[str]:
         reasons = [f"critical {item.id} fail" for item in self._critical("fail")]
@@ -140,7 +142,7 @@ class _Rubric:
         reasons = [f"critical {item.id} {item.status}: no basis to judge" for item in self._critical(*_UNBASED_STATUSES)]
         ratio = self.blocked_ratio()
         if ratio > self._policy.blocked_scenario_ratio:
-            reasons.append(f"blocked scenarios {ratio:.0%} > verdict.blocked_scenario_ratio "
+            reasons.append(f"blocked or not run scenarios {ratio:.0%} > verdict.blocked_scenario_ratio "
                            f"{self._policy.blocked_scenario_ratio:.0%}")
         return reasons
 
@@ -153,6 +155,9 @@ class _Rubric:
         )
         if self._policy.runner_none and any(item.criticality == "critical" for item in self._results):
             caps.append("execution.runner none with critical criteria: no-runner cap")
+        if self._commit.retouched_files:
+            caps.append(f"deployed build changes MR files again after the MR commit "
+                        f"({', '.join(self._commit.retouched_files)}): reworked MR files cap")
         return caps
 
     def _reservations(self) -> list[str]:
@@ -179,10 +184,11 @@ class _Rubric:
         return "homologated", ["every criterion pass with machine evidence; no finding; no cap"]
 
 
-def evaluate(ledger: dict, blocked_reasons: list[str], policy: QaPolicy) -> dict:
-    """verdict.json content (templates/qa-verdict.schema.json)."""
+def evaluate(ledger: dict, blocked_reasons: list[str], policy: QaPolicy, commit: CommitMatch | None = None) -> dict:
+    """verdict.json content (templates/qa-verdict.schema.json). commit = LedgerReport.commit (exact / ancestor)."""
+    commit = commit or CommitMatch()
     results = criterion_results(ledger)
-    rubric = _Rubric(ledger, results, blocked_reasons, policy)
+    rubric = _Rubric(ledger, results, blocked_reasons, policy, commit)
     verdict, reasons = rubric.decide()
     return {
         "verdict_version": 1,
@@ -193,6 +199,7 @@ def evaluate(ledger: dict, blocked_reasons: list[str], policy: QaPolicy) -> dict
         "reasons": reasons,
         "caps": rubric.caps(),
         "blocked_scenario_ratio": round_half_up(rubric.blocked_ratio(), 4),
+        "commit": commit.as_dict(),
         "criteria": [item.as_dict() for item in sorted(results, key=lambda item: id_key(item.id))],
         "missing_for_100": _missing_items(ledger, results, blocked_reasons),
         "mocked": _mocked(ledger),
