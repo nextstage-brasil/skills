@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fixture builders shared by test_qa_gate.py and mutate_qa_gate.py."""
+"""Fixture builders shared by test_qa_gate.py and test_mutate_qa_gate.py."""
 
 from __future__ import annotations
 

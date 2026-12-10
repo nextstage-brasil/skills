@@ -2,6 +2,18 @@
 
 Migration notes for skills promoted into this repository as the canonical home for agent-agnostic workflows.
 
+## `ns-qa-homologation` Phase 4 — homologator improvements (2026-12-10)
+
+Approved decisions D0.1–D6.11 from the homologator review, shipped in waves. One block per wave.
+
+### Wave 0 — CI green, full homologator suite in CI
+
+| Surface | Version | Change |
+| ------- | ------- | ------ |
+| `ns-harness` | 1.7.0 → 1.8.0 | No content change. Merged `main` + preview branches each shipped a different 1.7.0; 1.8.0 = union, one unambiguous number |
+| Cross-skill paths | — | `ns-qa-homologation`, `ns-coder` `SKILL.md`: 3 wrong-depth `../../ns-harness/` links → `../ns-harness/` (`validate-skill-links.js` green) |
+| CI | — | Homologator tests run by `unittest discover` (no hand-kept file list; `test_qa_ancestry.py` was missing). `mutate_qa_gate.py` → `test_mutate_qa_gate.py`. New job, matrix Python 3.9 + 3.12 |
+
 ## Breaking change — harness installs no third-party skills (2026-11-30)
 
 Third-party skills (unpinned upstream content, run with agent permissions) leave install flow.

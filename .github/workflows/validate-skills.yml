@@ -133,16 +133,20 @@ jobs:
           python3 skills/ns-judge/scripts/test_prove_ac.py
           python3 skills/ns-judge/scripts/mutate_prove_ac.py
 
+  qa-homologation-tests:
+    # One discover command for CI and maintainers: no hand-kept file list.
+    # 3.9 = floor the skill promises; 3.12 = current.
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.9', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
       - name: ns-qa-homologation script tests
-        run: |
-          python3 skills/ns-qa-homologation/scripts/tests/test_qa_gate.py
-          python3 skills/ns-qa-homologation/scripts/tests/test_qa_run.py
-          python3 skills/ns-qa-homologation/scripts/tests/test_qa_triage.py
-          python3 skills/ns-qa-homologation/scripts/tests/test_qa_junit.py
-          python3 skills/ns-qa-homologation/scripts/tests/test_qa_evidence.py
-          python3 skills/ns-qa-homologation/scripts/tests/test_qa_verdict.py
-          python3 skills/ns-qa-homologation/scripts/tests/test_qa_judge.py
-          python3 skills/ns-qa-homologation/scripts/tests/test_qa_publish.py
-          python3 skills/ns-qa-homologation/scripts/tests/test_qa_automation.py
-          python3 skills/ns-qa-homologation/scripts/tests/test_lint_e2e.py
-          python3 skills/ns-qa-homologation/scripts/tests/mutate_qa_gate.py
+        run: python -m unittest discover -s skills/ns-qa-homologation/scripts/tests -p 'test_*.py'

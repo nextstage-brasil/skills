@@ -42,7 +42,7 @@ Explicit invocation only — no automatic URL routing. Entry = priority 0 keywor
 
 ## Session boot
 
-`../../ns-harness/references/session-boot.md` — cold start only. Never tool-Read `AGENTS.md`. Docker/E2E/tracker authorization scope: `../../ns-harness/references/acceptance-tier.md` (human invocation = "asked in this run"; scope = profile + effective level).
+`../ns-harness/references/session-boot.md` — cold start only. Never tool-Read `AGENTS.md`. Docker/E2E/tracker authorization scope: `../ns-harness/references/acceptance-tier.md` (human invocation = "asked in this run"; scope = profile + effective level).
 
 ## Autonomy levels
 
