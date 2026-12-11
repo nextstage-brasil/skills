@@ -23,9 +23,9 @@ _PRODUCT = "PRODUCT"
 _ENVIRONMENT = ("ENV", "DATA")
 _DEV_STATUSES = ("fail", "flaky")
 _SHA_PREFIX = 12
-_RERUN = {
-    "cypress": "npx cypress run --spec {spec} --env grepTags={tag}",
-    "playwright": 'npx playwright test {spec} -g "{tag}"',
+_RERUN = {  # (command for one spec file, tag filter appended when the scenario is found by its tag)
+    "cypress": ("npx cypress run --spec {spec}", " --env grepTags={tag}"),
+    "playwright": ("npx playwright test {spec}", ' -g "{tag}"'),
 }
 
 
@@ -157,7 +157,9 @@ def _rerun(view: ReportView, scenario: dict) -> str:
     specs = [item["spec"] for item in scenario["history"] if item.get("spec")]
     if scenario["lane"] != "runner" or template is None or not specs:
         return ""
-    return code(template.format(spec=specs[-1], tag=rerun_tag(view, scenario["id"])))
+    command, tag_filter = template
+    tag = rerun_tag(view, scenario, specs[-1])
+    return code(command.format(spec=specs[-1]) + (tag_filter.format(tag=tag) if tag else ""))
 
 
 def _reproduced(view: ReportView, scenario: dict) -> str:

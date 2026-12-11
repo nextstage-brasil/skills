@@ -7,8 +7,10 @@ re-reads every cited report: a recorded runner outcome must match the file).
 Safety: UTF-8 only, no NUL, no DOCTYPE/ENTITY declaration (blocks XXE and entity
 expansion), size cap, suite nesting cap. Path confinement + round sets: qa_junit_sets.py.
 
-Tags: `@<iid>:S-n` / `@<iid>:AC-n` carry the homologated issue number (runs created by 0.9.0+, TagScope); a bare
-`@S-n` / `@AC-n` there is a route hint only, never credit. Runs created before 0.9.0 credit bare tags.
+Credit by run version (run.json skill_version, TagScope): runs created by 0.13.0+ credit bare `@S-n` / `@AC-n` only
+from a spec file the scenario declares (plan `specs`), or a test title listed in that file's `cases`; an
+issue-prefixed tag is a hint. Runs created by 0.9.0-0.12.x credit `@<iid>:S-n` / `@<iid>:AC-n` (bare = route hint).
+Runs created before 0.9.0 credit bare tags.
 """
 
 from __future__ import annotations
@@ -17,8 +19,9 @@ import re
 import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
-from qa_common import ID_DIGITS, InvalidInput, Rejected, canonical_sha256, id_key
+from qa_common import ID_DIGITS, InvalidInput, Rejected, canonical_sha256, find_duplicates, id_key
 from qa_secrets import redact
 
 MAX_JUNIT_BYTES = 32 * 1024 * 1024
@@ -33,32 +36,50 @@ FAILURE_MAX_CHARS = 300
 NO_FAILURE_MESSAGE = "(no failure message in the runner report)"
 # Spec path recorded for the rerun command: relative, no `..` (ledger schema attempt.spec).
 SPEC_PATH = re.compile(r"^(?!.*\.\.)[A-Za-z0-9_@+][A-Za-z0-9._/@+-]*$")
+_SCOPED_TAGS_SINCE = "0.9.0"  # runs created by 0.9.0-0.12.x credit issue-scoped tags
+DECLARED_SPECS_SINCE = "0.13.0"  # runs created by this version or later credit bare tags from declared specs only
+BARE, SCOPED, DECLARED = "bare", "scoped", "declared"
 
 
 @dataclass(frozen=True)
 class TagScope:
-    """Which title tags credit a scenario. iid = homologated dev issue number; scoped = run created by 0.9.0+:
-    only `@<iid>:S-n` / `@<iid>:AC-n` credit, bare tags are hints. Unscoped (older runs): bare tags credit too.
-    A tag naming another issue never credits."""
+    """Which title tags credit a scenario; mode = version that created the run, iid = homologated dev issue number.
+    bare (before 0.9.0): bare tags credit. scoped (0.9.0-0.12.x): only `@<iid>:S-n` / `@<iid>:AC-n` credit, bare
+    tags are hints. declared (0.13.0+): bare tags credit from declared spec files only (ScenarioMapper), any
+    issue-prefixed tag is a hint. Outside declared mode a tag naming another issue never credits (foreign)."""
 
     iid: str | None = None
-    scoped: bool = False
+    mode: str = BARE
 
     @classmethod
-    def for_issue(cls, dev_issue: str, scoped: bool) -> "TagScope":
-        return cls(iid=dev_issue.rsplit("#", 1)[1], scoped=scoped)
+    def for_run(cls, dev_issue: str, since: Callable[[str], bool]) -> "TagScope":
+        """since(version) = run created by that skill version or later."""
+        mode = DECLARED if since(DECLARED_SPECS_SINCE) else SCOPED if since(_SCOPED_TAGS_SINCE) else BARE
+        return cls(iid=dev_issue.rsplit("#", 1)[1], mode=mode)
+
+    @property
+    def declared(self) -> bool:
+        return self.mode == DECLARED
 
     def tag(self, identifier: str) -> str:
         """Tag text the run expects for S-n / AC-n."""
-        return f"@{self.iid}:{identifier}" if self.scoped and self.iid else f"@{identifier}"
+        return f"@{self.iid}:{identifier}" if self.mode == SCOPED and self.iid else f"@{identifier}"
 
     def classify(self, issue: str) -> str:
         """credit | hint | foreign for a tag carrying `issue` ("" = bare tag)."""
+        if self.mode == DECLARED:
+            return "hint" if issue else "credit"
         if not issue:
-            return "hint" if self.scoped else "credit"
-        if self.iid is None and not self.scoped:
+            return "hint" if self.mode == SCOPED else "credit"
+        if self.iid is None:
             return "credit"
         return "credit" if issue == self.iid else "foreign"
+
+    def credit_rule(self) -> str:
+        """What a test case needs to credit a scenario, for refusal messages."""
+        if self.declared:
+            return "tag @S-n in a spec file the scenario declares, or list the exact title in that file's cases"
+        return f"tag {self.tag('S-n')} / {self.tag('AC-n')}"
 
 
 @dataclass(frozen=True)
@@ -69,8 +90,9 @@ class JunitCase:
     criteria: tuple[str, ...]
     failure: str | None = None  # first message line of the first <failure>/<error> (secrets redacted)
     spec: str | None = None  # `file` attribute of the test case or its nearest suite, when a safe relative path
-    hints: tuple[str, ...] = ()  # bare tags in a scoped run: route hints, never credit
+    hints: tuple[str, ...] = ()  # never credit in this mode: bare tags (scoped), issue-prefixed tags (declared)
     foreign: tuple[str, ...] = ()  # tags of another issue
+    title: str = ""  # `name` attribute: what a declared spec's `cases` lists
 
 
 @dataclass(frozen=True)
@@ -173,6 +195,7 @@ def _case(element: ElementTree.Element, suite_tags: frozenset, suite_file: str |
         spec=_spec(element.get("file") or suite_file),
         hints=tuple(sorted(_tag_text(*tag) for tag in tags if scope.classify(tag[0]) == "hint")),
         foreign=tuple(sorted(_tag_text(*tag) for tag in tags if scope.classify(tag[0]) == "foreign")),
+        title=name,
     )
 
 
@@ -206,6 +229,40 @@ def parse_reports(raws: list[tuple[str, bytes]], scope: TagScope) -> list[JunitC
     return [case for label, raw in raws for case in parse_junit(raw, label, scope)]
 
 
+def _spec_path_problem(path: str) -> str | None:
+    """Declared spec path (plan `specs[].path`): relative to the E2E root, no `..`, `.` or empty segment."""
+    if not SPEC_PATH.match(path) or any(part in ("", ".") for part in path.split("/")):
+        return f"spec path {path!r} must be relative to the E2E root (no leading '/' or './', no '..' or empty segment)"
+    return None
+
+
+def declared_specs_problems(scenario: dict, required: bool) -> list[str]:
+    """One scenario's `specs` (plan.yml and its ledger copy): runner lane only, safe paths listed once; required =
+    run created by DECLARED_SPECS_SINCE or later, where a runner scenario must declare them."""
+    specs = scenario.get("specs")
+    if specs is None:
+        return [f"runner scenario {scenario['id']} declares no specs (spec files that may credit it; required for "
+                f"runs created by {DECLARED_SPECS_SINCE}+)"] if required and scenario["lane"] == "runner" else []
+    problems = [f"specs on a {scenario['lane']} scenario (only runner scenarios are credited by spec files)"] \
+        if scenario["lane"] != "runner" else []
+    paths = [item["path"] for item in specs]
+    problems.extend(problem for problem in map(_spec_path_problem, paths) if problem)
+    problems.extend(f"spec {path} declared twice" for path in find_duplicates(paths))
+    return problems
+
+
+def declared_spec(scenario: dict, spec: str | None) -> dict | None:
+    """The scenario's `specs` entry for this spec file (exact path), or None."""
+    return next((entry for entry in scenario.get("specs", []) if spec and entry["path"] == spec), None)
+
+
+def listed_case(scenario: dict, case: JunitCase) -> bool:
+    """Exact test title listed in `cases` of the declared spec the case comes from (reuse of an existing spec whose
+    tag numbers came from another issue)."""
+    entry = declared_spec(scenario, case.spec)
+    return entry is not None and case.title in entry.get("cases", [])
+
+
 class ScenarioMapper:
     """Maps one test case to runner-lane scenario ids, or explains why it cannot."""
 
@@ -215,6 +272,8 @@ class ScenarioMapper:
         self._scope = scope
 
     def map(self, case: JunitCase) -> tuple[list[str], list[str]]:
+        if self._scope.declared:
+            return self._by_declared_specs(case)
         if case.scenarios:
             return self._by_scenario_tags(case)
         if case.criteria:
@@ -226,24 +285,37 @@ class ScenarioMapper:
         reasons = [f"{', '.join(case.foreign)} belong(s) to another issue: never credited to #{scope.iid}"] \
             if case.foreign else []
         if case.hints:
-            reasons.append(f"{', '.join(case.hints)} carry no issue number: route hint only, never credit "
-                           f"(tag {scope.tag('S-n')} / {scope.tag('AC-n')} in the test title)")
+            reasons.append(self._hint_reason(case.hints))
         return reasons or [f"no {scope.tag('S-n')} or {scope.tag('AC-n')} tag"]
+
+    def _hint_reason(self, hints: tuple[str, ...]) -> str:
+        if self._scope.declared:
+            return (f"{', '.join(hints)} carry an issue number (written by a 0.9.0-0.12.x run): hint only, never "
+                    "credit; spec tags never carry an issue number (retag to bare @S-n / @AC-n)")
+        return (f"{', '.join(hints)} carry no issue number: route hint only, never credit "
+                f"(tag {self._scope.tag('S-n')} / {self._scope.tag('AC-n')} in the test title)")
 
     def _by_scenario_tags(self, case: JunitCase) -> tuple[list[str], list[str]]:
         mapped, reasons = [], []
         for scenario_id in case.scenarios:
-            scenario = self._by_id.get(scenario_id)
-            if scenario is None:
-                reasons.append(f"{self._scope.tag(scenario_id)} not in ledger")
-            elif scenario["lane"] != "runner":
-                reasons.append(f"{scenario_id} is lane {scenario['lane']}")
-            elif not set(case.criteria) <= set(scenario["covers"]):
-                extra = sorted(set(case.criteria) - set(scenario["covers"]), key=id_key)
-                reasons.append(f"{', '.join(self._scope.tag(ac) for ac in extra)} not covered by {scenario_id}")
+            problem = self._tag_problem(case, scenario_id)
+            if problem:
+                reasons.append(problem)
             else:
                 mapped.append(scenario_id)
         return mapped, reasons
+
+    def _tag_problem(self, case: JunitCase, scenario_id: str) -> str | None:
+        """Why the case's tag cannot credit scenario_id (ledger, lane, covered ACs); None = it can."""
+        scenario = self._by_id.get(scenario_id)
+        if scenario is None:
+            return f"{self._scope.tag(scenario_id)} not in ledger"
+        if scenario["lane"] != "runner":
+            return f"{scenario_id} is lane {scenario['lane']}"
+        extra = sorted(set(case.criteria) - set(scenario["covers"]), key=id_key)
+        if extra:
+            return f"{', '.join(self._scope.tag(ac) for ac in extra)} not covered by {scenario_id}"
+        return None
 
     def _by_criteria_tags(self, case: JunitCase) -> tuple[list[str], list[str]]:
         wanted = set(case.criteria)
@@ -254,6 +326,40 @@ class ScenarioMapper:
         if not candidates:
             return [], [f"no runner scenario covers {tags}"]
         return [], [f"ambiguous: {tags} matches {', '.join(candidates)}; tag {self._scope.tag('S-n')}"]
+
+    def _by_declared_specs(self, case: JunitCase) -> tuple[list[str], list[str]]:
+        """0.13.0+: credit = spec file declared by the scenario AND (its bare @S-n OR title listed in `cases`)."""
+        listed = [item["id"] for item in self._runner if listed_case(item, case)]
+        candidates = list(dict.fromkeys([*case.scenarios, *listed]))
+        hints = [self._hint_reason(case.hints)] if case.hints else []
+        if not candidates:
+            return [], self._no_candidate_reasons(case) + hints
+        if case.spec is None:
+            return [], [f"spec file unknown (no `file` attribute on the test case or its suite): never credited to "
+                        f"{', '.join(candidates)}; use a runner reporter that writes it"] + hints
+        mapped, reasons = [], []
+        for scenario_id in candidates:
+            problem = self._declared_problem(case, scenario_id)
+            if problem:
+                reasons.append(problem)
+            else:
+                mapped.append(scenario_id)
+        return mapped, reasons + hints
+
+    def _no_candidate_reasons(self, case: JunitCase) -> list[str]:
+        if case.criteria:
+            return [f"{', '.join(self._scope.tag(ac) for ac in case.criteria)} without @S-n: credit needs the "
+                    "scenario's @S-n tag or the exact title in its declared spec's cases"]
+        return [] if case.hints else ["no @S-n tag and title not listed in a declared spec's cases"]
+
+    def _declared_problem(self, case: JunitCase, scenario_id: str) -> str | None:
+        scenario = self._by_id.get(scenario_id)
+        if scenario is not None and scenario["lane"] == "runner" and declared_spec(scenario, case.spec) is None:
+            return (f"{case.spec} is not a spec {scenario_id} declares (plan specs): hint only, never credit; "
+                    "reuse = declare the file (and cases when its tag numbers differ)")
+        if scenario is not None and listed_case(scenario, case):
+            return None
+        return self._tag_problem(case, scenario_id)
 
 
 def map_cases(cases: list[JunitCase], scenarios: list[dict], scope: TagScope = TagScope()

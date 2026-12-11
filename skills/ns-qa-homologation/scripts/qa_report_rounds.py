@@ -3,7 +3,7 @@
 
 Issue scope (§1: issue criteria line coverage, free-text issue note), commit proof rows (§7 environment), runner
 rounds table (§7), and per failure card: what was observed (assertion record or runner failure), browser
-cross-check, spec fix diffs, rerun tag (issue-scoped in runs created by 0.9.0+).
+cross-check, spec fix diffs, rerun filter (tag, or none when the spec is reused through listed cases).
 """
 
 from __future__ import annotations
@@ -11,9 +11,8 @@ from __future__ import annotations
 import re
 
 from qa_common import created_since
-from qa_junit_rules import TagScope
+from qa_junit_rules import TagScope, declared_spec
 from qa_markdown import cell, code, details, table, text
-from qa_rounds import ROUNDS_SINCE
 from qa_secrets import redact
 
 MAX_DIFF_LINES = 60
@@ -115,7 +114,10 @@ def fix_diff_blocks(view, scenario: dict) -> list[str]:
     return parts
 
 
-def rerun_tag(view, scenario_id: str) -> str:
-    """Tag the rerun command filters on: @<iid>:S-n in runs created by 0.9.0+, @S-n before."""
+def rerun_tag(view, scenario: dict, spec: str) -> str | None:
+    """Tag the rerun command of `spec` filters on: @<iid>:S-n in runs created by 0.9.0-0.12.x, else @S-n; None (whole
+    spec file) when the scenario's declared entry for that spec lists cases (titles keep another issue's tags)."""
     run = view.inputs.run
-    return TagScope.for_issue(run["issue"]["dev"], scoped=created_since(run, ROUNDS_SINCE)).tag(scenario_id)
+    scope = TagScope.for_run(run["issue"]["dev"], lambda version: created_since(run, version))
+    entry = declared_spec(scenario, spec) if scope.declared else None
+    return None if entry is not None and entry.get("cases") else scope.tag(scenario["id"])

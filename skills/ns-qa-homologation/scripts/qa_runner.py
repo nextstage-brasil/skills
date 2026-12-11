@@ -195,9 +195,11 @@ def _checked(value: str, label: str) -> str:
     return value
 
 
-def runner_argv(runner: str, specs: list[str], base_url: str, results: Path, raw: Path) -> tuple[list[str], dict]:
+def runner_argv(runner: str, specs: list[str], base_url: str, results: Path, raw: Path,
+                e2e_dir: Path) -> tuple[list[str], dict]:
     """argv + environment of one round. Retries 0 and the base URL always come from here, never from the repo
-    config."""
+    config. Playwright's junit reporter writes no `file` attribute unless asked: without it no case can be tied
+    to a declared spec, so it is always on, relative to the E2E root (the root declared spec paths use)."""
     if runner == "cypress":
         config = (f"retries=0,baseUrl={base_url},screenshotsFolder={raw / 'screenshots'},"
                   f"videosFolder={raw / 'videos'}")
@@ -206,7 +208,8 @@ def runner_argv(runner: str, specs: list[str], base_url: str, results: Path, raw
         return argv, {"CYPRESS_BASE_URL": base_url}
     argv = ["npx", "playwright", "test", *specs, "--retries=0", "--reporter=junit", f"--output={raw}"]
     return argv, {"PLAYWRIGHT_JUNIT_OUTPUT_NAME": str(results / "junit.xml"), "BASE_URL": base_url,
-                  "PLAYWRIGHT_BASE_URL": base_url}
+                  "PLAYWRIGHT_BASE_URL": base_url, "PLAYWRIGHT_JUNIT_ADD_FILE_ATTRIBUTE": "1",
+                  "PLAYWRIGHT_JUNIT_FILE_ROOT": str(e2e_dir)}
 
 
 def command(args: argparse.Namespace) -> dict:
@@ -232,7 +235,7 @@ def command(args: argparse.Namespace) -> dict:
     specs = [{"path": path, "sha256": hashlib.sha256(data).hexdigest(), "reused": path in reused,
               "assertions": assertions[path]} for path, data in contents]
     argv, env = runner_argv(inputs.profile["execution"]["runner"], args.spec, _checked(base_url, "base URL"),
-                            results, raw)
+                            results, raw, e2e_dir)
     prefix = f"{inputs.profile.get('data', {}).get('run_prefix', '')}{inputs.run['run_id']}"
     env.update({"QA_RUN_ID": inputs.run["run_id"], "QA_DATA_PREFIX": prefix})
     manifest = {"round_version": 1, "phase": args.phase, "results": source,

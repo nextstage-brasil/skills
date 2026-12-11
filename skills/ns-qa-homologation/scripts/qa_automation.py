@@ -166,11 +166,11 @@ class _Context:
 
     @property
     def strict(self) -> bool:
-        """Run created by 0.9.0+: runner rounds with manifests, issue-scoped tags, worktree = declared specs."""
+        """Run created by 0.9.0+: runner rounds with manifests, worktree = declared specs."""
         return created_since(self.run, ROUNDS_SINCE)
 
     def tag_scope(self) -> TagScope:
-        return TagScope.for_issue(self.run["issue"]["dev"], scoped=self.strict)
+        return TagScope.for_run(self.run["issue"]["dev"], lambda version: created_since(self.run, version))
 
     def check_tree(self, automation: dict) -> None:
         """0.9.0+: the worktree changes exactly the declared spec files (added or modified, never deleted):
@@ -353,8 +353,8 @@ def command_record_run(ctx: _Context, args: argparse.Namespace) -> dict:
     cases = parse_reports(raws, scope)
     per_scenario, unmapped = map_cases(cases, _scenario_dicts(ctx, automation), scope)
     if not per_scenario:
-        raise Rejected(f"{source}: no test case maps to an automated scenario (tag {scope.tag('S-n')} / "
-                       f"{scope.tag('AC-n')})")
+        raise Rejected(f"{source}: no test case maps to an automated scenario ({scope.credit_rule()})",
+                       *(f"{item['testcase']}: {item['reason']}" for item in unmapped))
     outcomes = run_outcomes(per_scenario, tuple(automation["scenarios"]), scenario_outcome)
     failed = [case.label for case in cases if case.outcome == "fail"]
     skipped = [case.label for case in cases if case.outcome == "skipped"]

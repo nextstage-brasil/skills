@@ -44,12 +44,24 @@ Browser tool + capability detection: `browser-tools.md`.
 
 Under `execution.e2e_root`:
 
-1. **Tag:** spec titles containing exact token `@<iid>:AC-n` / `@<iid>:S-n` of dev issue (dev-flow tag convention; bare `@AC-n` / `@S-n` = hint, may belong to another issue: confirm by reading spec). Token match only.
+1. **Tag:** spec titles containing exact token `@AC-n` / `@S-n`. Hint only: same bare tag may come from another issue's homologation. Token match only.
 2. **Route → spec map:** list navigations per spec (`cy.visit(` / `page.goto(` targets) → route; map routes of direct areas to specs.
 
-Record hits in `existing` as `"<spec path> (@<iid>:AC-n)"` or `"<spec path> (route <path>)"`. Hit ≠ coverage proof: scenario stays in plan (reuse candidate at execution). No feature-word text search.
+Record hits in `existing` as `"<spec path> (@AC-n)"` or `"<spec path> (route <path>)"`. Hit ≠ coverage proof, never credit. No feature-word text search.
 
-`automate: true` → runner-lane scenario with no `existing` hit (input to Q8 at L3: `automation-handoff.md`).
+## Declared specs (runner lane)
+
+Specs belong to business, not to issue: titles carry bare `@S-n` + one `@AC-n` per covered AC, never issue number.
+
+`specs: [{path, cases?}]` per runner scenario (required, runs created by 0.13.0+; `--check-plan` rejects absence). `path` = spec file relative to `e2e_root` (as JUnit `file` names it; no `/` start, `..`, `.` or empty segment), listed once.
+
+Credit (0.13.0+): JUnit `file` (case or nearest suite) = declared `path` **and** (bare `@S-n` in title, its `@AC-n` ⊆ `covers`, **or** exact title = testcase `name` in that path's `cases`).
+
+Never credit: undeclared file (even same tag), no `file` attribute, `@AC-n` without `@S-n`, issue-prefixed tag `@<n>:S-k` (left by 0.9.0–0.12.x runs): unmapped hint. Resumed older runs keep their rule: 0.9.0–0.12.x credit `@<iid>:S-n` / `@<iid>:AC-n` (bare = hint); before 0.9.0 bare tags.
+
+**Reuse** = explicit: declare existing file; tag numbers from another issue → list exact titles in `cases`. Never rename existing tags. New spec → declare path it will have.
+
+`automate: true` → runner-lane scenario whose declared specs are no `existing` hit (input to Q8 at L3: `automation-handoff.md`).
 
 `entry`, `steps[]`, `expect` feed report §2 failure card (`report-rendering.md`): plain words a dev can repeat without opening the spec. Required when `run.json` `skill_version` ≥ 0.7.0 (`--check-plan` rejects absence); older runs optional.
 
@@ -69,6 +81,7 @@ scenarios:
     areas: [IA-1]
     type: positive
     lane: runner
+    specs: [{ path: "<spec relative to e2e_root>" }]
     data: "<precondition or none>"
     existing: []
     automate: true

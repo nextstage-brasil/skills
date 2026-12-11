@@ -19,7 +19,7 @@ from qa_judge_rules import DATA_REALISM
 from qa_ledger_rules import PENDING_EXECUTION
 
 _CRITERION_KEYS = ("id", "text", "source", "criticality")
-_SCENARIO_KEYS = ("id", "covers", "type", "lane")
+_SCENARIO_KEYS = ("id", "covers", "type", "lane", "specs")  # specs: declared spec files (runner lane, optional)
 _EXTERNAL_PROVIDER = "url"
 
 
@@ -77,7 +77,7 @@ def _residual_state(run: dict, env: dict) -> list[dict]:
 
 
 def _scenario(item: dict, env: dict, tool: BrowserTool | None) -> dict:
-    scenario = {key: copy.deepcopy(item[key]) for key in _SCENARIO_KEYS}
+    scenario = {key: copy.deepcopy(item[key]) for key in _SCENARIO_KEYS if key in item}
     scenario.update(status="not_run", not_run_reason=PENDING_EXECUTION, attempts=0, triage=None,
                     data_source=_data_source(env, item["id"]), evidence=[], history=[])
     if item["lane"] == "browser":

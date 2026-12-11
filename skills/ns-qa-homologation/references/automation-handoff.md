@@ -22,7 +22,7 @@ All subcommands: `--run-dir <run_dir> --profile docs/context/qa-profile.md [--re
 
 ## Candidates + no-op
 
-Selected = `automate: true` ∧ lane `runner` ∧ `existing` empty ∧ ledger status `pass`. Others → `excluded[]` with reason. Nothing selected → `skip_reason` recorded by `plan` = justified no-op:
+Selected = `automate: true` ∧ lane `runner` ∧ no existing coverage reused (0.13.0+: declared spec = `existing` hit; older plans: `existing` non-empty) ∧ ledger status `pass`. Others → `excluded[]` with reason. Nothing selected → `skip_reason` recorded by `plan` = justified no-op:
 
 | Case | Reason |
 | ---- | ------ |
@@ -40,7 +40,7 @@ Q8 `skipped` valid only when `skip_reason` + `excluded` equal the recomputation 
 | `repo-local` | E2E repo own skills; none → stall |
 | `ns-e2e-tests` | `ns-e2e-tests` homologation mode (`runner: playwright` → its `playwright-architecture.md`) |
 
-Outside homologation nothing changes. Q6 specs in worktree reused. Tags `@<iid>:S-n` + `@<iid>:AC-n` in title (before 0.9.0: `@S-n` + `@AC-n`). Never weaken assertion, add retries, fixed wait, `force`.
+Outside homologation nothing changes. Q6 specs in worktree reused. Title tags bare `@S-n` + `@AC-n`, never issue number; spec at a path its scenario declares (`test-design.md` → Declared specs). Never weaken assertion, add retries, fixed wait, `force`.
 
 Worktree: exactly one `run.json` resource `kind: worktree`, `via: agent`, `repo_root = execution.e2e_root` (Q6) or `repo_root = .` when `e2e_root` is a folder of the product repo (monorepo layout: `id` relative to the project root, `git -C . worktree add .worktrees/qa-<run_id>-e2e`; both layouts registered = refused); on disk a linked git worktree (regular `.git` file, no symlink). Emitted `git -C` path is absolute. None (Q6 reused every spec) → `git -C <e2e_root> worktree add .worktrees/qa-<run_id>-e2e`, `qa_run.py register --phase Q8`, then `plan`.
 

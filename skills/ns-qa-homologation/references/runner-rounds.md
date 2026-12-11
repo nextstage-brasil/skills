@@ -35,7 +35,7 @@ One round = one runner invocation. Script builds command; agent runs it; merge b
 `junit_to_ledger.py --junit results/run-<n>/` (or the round files, all of them, as repeated `--junit`). 0.9.0+:
 
 - Round folder + Q6 manifest required; manifest `base_url` = ledger `environment.url` (results of another build refused).
-- Tags scoped to dev issue: `@<iid>:S-n` / `@<iid>:AC-n` credit; bare `@S-n` = route hint; other issue → ignored (`unmapped` reason).
+- Credit 0.13.0+: case `file` = spec scenario declares (`specs`) + bare `@S-n`, or exact title in that spec's `cases`. Undeclared file, no `file`, issue-prefixed tag → `unmapped` hint, no run (`test-design.md` → Declared specs). 0.9.0–0.12.x: `@<iid>:S-n` / `@<iid>:AC-n` credit, bare = hint, other issue ignored.
 - Each history run gets `target_url` + `spec_sha256` (hash of scenario's spec files from manifest).
 - `--change spec_fix` needs changed `spec_sha256`; unchanged spec → `--change none`; changed spec under `none` → refused. Spec fix writes `raw/spec-fix/S-<n>-<k>.diff` (snapshot diff, redacted) + `fix_diff {path, sha256, added, removed}`; report shows it.
 - Ledger `e2e_commit` = manifest commit; other commit → refused.
@@ -49,4 +49,4 @@ Runner run source = round folder with manifest; `target_url` = manifest = `envir
 
 ## Q8
 
-`qa_runner.py command --phase Q8 --spec ...` on declared spec set → run argv → `qa_automation.py record-run --junit automation/run-<k>/`. 0.9.0+: round folder + Q8 manifest; manifest specs ⊆ declared specs, same content; target = run env. Copied report (any earlier file) refused.
+`qa_runner.py command --phase Q8 --spec ...` on declared spec set → run argv → `qa_automation.py record-run --junit automation/run-<k>/` (same credit rule as merge). 0.9.0+: round folder + Q8 manifest; manifest specs ⊆ declared specs, same content; target = run env. Copied report (any earlier file) refused.

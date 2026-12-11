@@ -258,7 +258,7 @@ class Selection:
 
 
 def select_scenarios(plan: dict, ledger: dict, runner_none: bool) -> Selection:
-    """automate: true + runner lane + no existing coverage + ledger pass. Nothing left = justified skip."""
+    """automate: true + runner lane + no existing coverage reused + ledger pass. Nothing left = justified skip."""
     if runner_none:
         return Selection((), (), "execution.runner none: no runner to automate with")
     status = {item["id"]: item["status"] for item in ledger["scenarios"]}
@@ -294,11 +294,20 @@ def selection_problems(automation: dict | None, plan: dict, ledger: dict, runner
 def _exclusion(scenario: dict, status: str | None) -> str | None:
     if scenario["lane"] != "runner":
         return f"lane {scenario['lane']}: only runner scenarios are automated"
-    if scenario["existing"]:
+    if _reuses_existing(scenario):
         return "existing runner coverage reused"
     if status != "pass":
         return f"ledger status {status}: only passing scenarios become regression specs"
     return None
+
+
+def _reuses_existing(scenario: dict) -> bool:
+    """Scenario declaring specs (runs created by 0.13.0+): reused only when a declared spec is an `existing` hit
+    ('<spec path> (<tag|route>)'); a hit it does not declare is a hint. Older plans: any hit."""
+    if "specs" not in scenario:
+        return bool(scenario["existing"])
+    hits = {entry.split(" (", 1)[0].strip() for entry in scenario["existing"]}
+    return any(item["path"] in hits for item in scenario["specs"])
 
 
 # ---- stability + review ----------------------------------------------------------------------------------

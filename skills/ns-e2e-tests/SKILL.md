@@ -4,7 +4,7 @@ description: "(NS) Cypress E2E in independent tests-e2e/ at repo root (bootstrap
 license: Apache-2.0
 metadata:
   author: nextstage-brasil
-  version: "1.5"
+  version: "1.6"
 ---
 
 # Create E2E Tests
@@ -103,7 +103,7 @@ Forbidden: specs directly under `cypress/e2e/` without `device/` prefix.
 - No fixed `cy.wait(N)` — intercepts or assertion timeouts
 - Third-party HTTP/API calls **stubbed by default** (intercepts/fixtures). Real third-party flows → opt-in project/tag (live tier); exclude from default `cypress:run` / CI unless human asks
 - RBAC: menu hidden + direct URL denial
-- Homologation scenario (called from `ns-qa-homologation`): `it` title carries exact tokens `@<iid>:S-n` + one `@<iid>:AC-n` per covered AC (`<iid>` = dev issue number given by caller; bare `@S-n` = hint only, never credit); coexist with `@smoke` / `@regression`; never rename existing tags. Other triggers: tags unchanged
+- Homologation scenario (called from `ns-qa-homologation`): `it` title carries exact tokens `@S-n` + one `@AC-n` per covered AC, never issue number (spec belongs to business, not issue); write at spec path caller gives (scenario's declared `specs`); coexist with `@smoke` / `@regression`; never rename existing tags. Other triggers: tags unchanged
 - Auth: login via UI or support session; tenant-aware fixtures
 
 ## Phase 5 — Run and report

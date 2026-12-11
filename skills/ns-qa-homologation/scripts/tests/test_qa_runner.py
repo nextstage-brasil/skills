@@ -105,6 +105,9 @@ class RunnerCommandTests(_RealWorktree):
         self.assertEqual(argv[:5], ["npx", "playwright", "test", E2E_SPEC, "--retries=0"])
         self.assertTrue(env["PLAYWRIGHT_JUNIT_OUTPUT_NAME"].endswith("results/run-2/junit.xml"))
         self.assertEqual((env["BASE_URL"], env["PLAYWRIGHT_BASE_URL"]), (APP_URL, APP_URL))
+        # declared-spec credit needs the case file: Playwright writes it only when asked, relative to the E2E root
+        self.assertEqual(env["PLAYWRIGHT_JUNIT_ADD_FILE_ATTRIBUTE"], "1")
+        self.assertTrue(Path(env["PLAYWRIGHT_JUNIT_FILE_ROOT"]).is_dir())
         self.assertEqual(payload["env"]["QA_RUN_ID"], "42-20261124T1200Z")
         manifest = json.loads((self.run_dir / payload["manifest"]).read_text(encoding="utf-8"))
         self.assertEqual(manifest["specs"][0]["reused"], True)
@@ -166,7 +169,8 @@ class ReportV09Tests(_RealWorktree):
 
 class RunnerArgvTests(unittest.TestCase):
     def test_cypress_argv(self):
-        argv, env = runner_argv("cypress", ["a.cy.ts", "b.cy.ts"], APP_URL, Path("/r/results/run-1"), Path("/r/raw/x"))
+        argv, env = runner_argv("cypress", ["a.cy.ts", "b.cy.ts"], APP_URL, Path("/r/results/run-1"), Path("/r/raw/x"),
+                                Path("/r/e2e"))
         self.assertEqual(argv[:5], ["npx", "cypress", "run", "--spec", "a.cy.ts,b.cy.ts"])
         self.assertEqual(argv[6], f"retries=0,baseUrl={APP_URL},screenshotsFolder=/r/raw/x/screenshots,"
                                   "videosFolder=/r/raw/x/videos")

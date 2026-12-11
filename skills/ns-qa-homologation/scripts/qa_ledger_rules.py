@@ -29,7 +29,8 @@ from qa_common import (
     load_json,
     version_tuple,
 )
-from qa_junit_rules import RESULTS_DIR, JunitCase, ScenarioResult, TagScope, map_cases, parse_reports, scenario_result
+from qa_junit_rules import DECLARED_SPECS_SINCE, RESULTS_DIR, JunitCase, ScenarioResult, TagScope, map_cases
+from qa_junit_rules import declared_specs_problems, parse_reports, scenario_result
 from qa_junit_sets import read_set, resolve_any
 from qa_round_rules import ROUND_CHECKS
 from qa_rounds import ROUNDS_SINCE
@@ -42,7 +43,7 @@ _BROWSER_FORBIDDEN_KINDS = {JUNIT_KIND, "runner_video"}
 _CAPABILITY_KINDS = {"screenshot", "console", "network"}  # evidence kinds a browser capability produces
 _NO_TOOL = "none"
 _NEEDS_RUNS = {"FLAKY", "PRODUCT"}  # classes only a replayed history can assign
-_PLAN_FIELDS = ("lane", "type", "covers")  # scenario fields the ledger must keep from plan.yml
+_PLAN_FIELDS = ("lane", "type", "covers", "specs")  # scenario fields the ledger must keep from plan.yml
 _JUDGE_KEYS = ("judge_rounds", "adherence")  # Q7b records; never part of what the verdict judged
 _CRITERION_FIELDS = ("text", "source", "criticality")  # ledger criteria copy acceptance.yml on these
 # Reserved skeleton reason (execution-lanes.md): a scenario still carrying it never ran; Q6 is not closed.
@@ -122,12 +123,12 @@ class _LedgerContext:
 
     @property
     def strict(self) -> bool:
-        """Run created by 0.9.0+: runner rounds, issue-scoped tags, strict triage replay."""
+        """Run created by 0.9.0+: runner rounds with manifests, strict triage replay."""
         return self.since(ROUNDS_SINCE)
 
     @cached_property
     def tag_scope(self) -> TagScope:
-        return TagScope.for_issue(self.ledger["issue"]["dev"], scoped=self.strict)
+        return TagScope.for_run(self.ledger["issue"]["dev"], self.since)
 
     @cached_property
     def replays(self) -> dict[str, Decision | TriageError | None]:
@@ -500,7 +501,8 @@ def _mock_reason_consistency(ctx: _LedgerContext) -> list[str]:
 
 
 def _plan_match(ctx: _LedgerContext) -> list[str]:
-    """Ledger scenarios = plan.yml scenarios (ids, lane, type, covers): no relabel to dodge a lane rule."""
+    """Ledger scenarios = plan.yml scenarios (ids, lane, type, covers, specs): no relabel to dodge a lane rule, no
+    spec file declared after the plan to collect credit."""
     if ctx.plan is None:
         return []
     planned = {item["id"]: item for item in ctx.plan["scenarios"]}
@@ -509,9 +511,9 @@ def _plan_match(ctx: _LedgerContext) -> list[str]:
     errors.extend(f"/scenarios/{key}: not in plan.yml" for key in recorded if key not in planned)
     for key in planned.keys() & recorded.keys():
         errors.extend(
-            f"/scenarios/{key}: {name} {recorded[key][name]} but plan.yml says {planned[key][name]}"
+            f"/scenarios/{key}: {name} {recorded[key].get(name)} but plan.yml says {planned[key].get(name)}"
             for name in _PLAN_FIELDS
-            if recorded[key][name] != planned[key][name]
+            if recorded[key].get(name) != planned[key].get(name)
         )
     return errors
 
@@ -534,10 +536,18 @@ def _acceptance_match(ctx: _LedgerContext) -> list[str]:
     return errors
 
 
+def _declared_specs(ctx: _LedgerContext) -> list[str]:
+    """specs copied from plan.yml: credit comes from declared spec files only (runs created by 0.13.0+)."""
+    required = ctx.since(DECLARED_SPECS_SINCE)
+    return [f"/scenarios/{index}: {problem}" for index, scenario in enumerate(ctx.scenarios)
+            for problem in declared_specs_problems(scenario, required)]
+
+
 _CROSS_CHECKS: tuple[_Check, ...] = (
     _unique_ids,
     _acceptance_match,
     _plan_match,
+    _declared_specs,
     _known_covers,
     _every_criterion_covered,
     _evidence_layout,

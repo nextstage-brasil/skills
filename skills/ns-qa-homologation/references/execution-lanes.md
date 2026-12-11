@@ -1,6 +1,6 @@
 # Q6 Execution lanes
 
-`plan.yml` scenarios against Q5 env, plan (risk) order; effective ≥ L1. Output `qa-ledger.json` (`../templates/qa-ledger.schema.json`), `results/` (JUnit rounds), `runner/` (round manifests), `evidence/` (captures + assertion records). Failures: `failure-triage.md`. Tools: `browser-tools.md`. Rounds: `runner-rounds.md`.
+`plan.yml` scenarios against Q5 env, plan (risk) order; effective ≥ L1. Output `qa-ledger.json` (`../templates/qa-ledger.schema.json`), `results/` (JUnit rounds), `runner/` (round manifests), `evidence/` (captures + assertion records). Failures: `failure-triage.md`. Tools: `browser-tools.md`. Rounds: `runner-rounds.md`. Evidence: `evidence-capture.md`.
 
 ## Lanes
 
@@ -20,7 +20,7 @@ Before first run: `python3 scripts/qa_run.py init-ledger --run-dir <run_dir> [--
 | `run_id`, `issue`, `mr` | `run.json` (`mr` pin; `null` when none) |
 | `environment {commit, url, health, resets}` | `env.json` (`urls[name=app]`; `resets` = `attempts.env_reset`, run-wide) |
 | `criteria[]` | `acceptance.yml` (`id`, `text`, `source`, `criticality`) |
-| `scenarios[]` | `plan.yml`, same order: `status: not_run`, `not_run_reason: "pending execution"`, `attempts: 0`, `triage: null`, `data_source` (least real `env.json` `data[]` entry for it; none → `real`), `evidence: []`, `history: []`; browser lane + `tool` |
+| `scenarios[]` | `plan.yml`, same order (`specs` copied): `status: not_run`, `not_run_reason: "pending execution"`, `attempts: 0`, `triage: null`, `data_source` (least real `env.json` `data[]` entry for it; none → `real`), `evidence: []`, `history: []`; browser lane + `tool` |
 | `findings`, `judge_rounds` | `[]` (`adherence` added at Q7b) |
 | `residual_state` | `provider: url` → every `env.json` `data[]` entity; `script`/`auto` → `[]` (+ data in `auto` shared volumes) |
 
@@ -29,12 +29,12 @@ Every planned scenario stays in ledger. Never delete one to go green.
 ## Runner lane
 
 1. **Spec source**, profile `execution.e2e_authoring` (`auto` / `repo-local` / `ns-e2e-tests`): same table as Q8, `automation-handoff.md` → Authoring.
-2. **Reuse first:** plan `existing` hit → run that spec. New/adjusted spec only when no hit covers scenario.
+2. **Reuse first:** run spec files scenario declares (`specs`; reuse = declared `existing` hit). New/adjusted spec only when none covers scenario; written at declared path.
 3. **Where:** run-owned worktree of E2E repo, from `<remote>/<base_branch>` (`e2e_git`; none → `origin/HEAD`), fetched first: `git -C <e2e_root> worktree add --detach .worktrees/qa-<run_id>-e2e <remote>/<base>` (`qa_run.py register --kind worktree --via agent --repo-root <e2e_root> --id <path relative to it>` before writing). **In-repo E2E folder** (monorepo: `e2e_root` = product repo subdirectory, no own `.git`): whole-repo worktree, same command with `git -C .`, `repo_root: .`, `id` = `.worktrees/qa-<run_id>-e2e`; specs under `<e2e_root>/` inside it. Never write specs in human checkout. No commit/push in Q6 (L3: Q8, `automation-handoff.md`). Q10 removes it on full success only.
-4. **Tags** in `it`/`test` title: `@<iid>:S-n` + one `@<iid>:AC-n` per covered AC (`<iid>` = dev issue number; runs before 0.9.0: `@S-n` / `@AC-n`); coexist with `@smoke` / `@regression`. Bare `@S-n` in 0.9.0+ run = route hint, never credit; other issue's number ignored. Exact tokens; mapping: `junit_to_ledger.py` docstring.
+4. **Tags** in `it`/`test` title: bare `@S-n` + one `@AC-n` per covered AC, never issue number; coexist with `@smoke` / `@regression`. Credit only from declared spec files (`test-design.md` → Declared specs; 0.9.0–0.12.x runs: `@<iid>:S-n`). Exact tokens; mapping: `junit_to_ledger.py` docstring.
 5. **Run** one round per invocation: `python3 scripts/qa_runner.py command --run-dir <run_dir> --profile <md> --spec <path>... [--reused <path>]...` → lint, manifest `runner/results-run-<n>.json`, argv (retries 0, base URL = run env, JUnit → `results/run-<n>/`, raw → `raw/results-run-<n>/`). Run argv in printed `cwd` + `env`, console → printed `log` (read merge result; failed round `tail -n 40`). Never hand-build runner command (`runner-rounds.md`).
 6. **Merge** each round once: `python3 scripts/junit_to_ledger.py --ledger <run_dir>/qa-ledger.json --junit results/run-<n>/ [--change S-<n>=<env_reset|reseed|spec_fix>]...` → one history run per mapped scenario + junit evidence; terminal triage applied (non-terminal → `not_run` "triage in progress"). Closed `fail`/`flaky`/`blocked` scenario (shared spec re-run) → no run, `ignored_terminal`; now passing → `contradicts: true`, `stall: true` → **stall**, never ignored. `unmapped` / `skipped` → fix tags or spec, new round. Recorded fields + refusals: `runner-rounds.md` → Merge.
-7. **Captures:** `qa_evidence.py add` per scenario (see **Evidence**).
+7. **Captures:** `qa_evidence.py add` per scenario (`evidence-capture.md`).
 8. Failed run → `failure-triage.md` (record `health`, `signals`, `suggested_class` on that run, then `qa_triage.py`).
 
 ## Browser lane
@@ -44,18 +44,6 @@ Every planned scenario stays in ledger. Never delete one to go green.
 3. **Assertion record** per check → `qa_evidence.py add --kind assertion` (`browser-tools.md` → Assertion records). Report "Got" = last unmet record.
 4. Append history run by hand: `{outcome, change, health, signals, suggested_class}` (no `source`; failed run + `failure`: observed text, one line ≤ 300 chars, no secrets), `attempts` = history length. Then triage. `failure` required on failed runs when `run.json` `skill_version` ≥ 0.7.0.
 5. Console JS errors / unexpected 4xx-5xx → candidate finding (`class` per project, `reproduced` ≥1); never silently ignored.
-
-## Evidence
-
-| Step | Command |
-| ---- | ------- |
-| Capture | Tool writes raw file under `<run_dir>/raw/` (never directly into `evidence/`) |
-| Normalize + hash + ledger | `python3 scripts/qa_evidence.py add --run-dir <run_dir> --profile docs/context/qa-profile.md --scenario S-<n> --kind <screenshot\|console\|network\|runner_video\|assertion> --file <raw> --label "<what it shows>" [--pii-masked <selector>]... --ledger <run_dir>/qa-ledger.json` |
-| Verify + index | `python3 scripts/qa_evidence.py index --run-dir <run_dir> --ledger <run_dir>/qa-ledger.json` → `evidence/index.md` |
-
-- Name `evidence/S-<n>-<seq>-<slug>.<ext>`; JUnit `results/<round>/<name>.xml` (before 0.9.0 also `results/<name>.xml`). Gate rejects other layouts.
-- **PII** (closed by default): before each screenshot hide every profile `evidence.pii_fields` selector in DOM (script channel of tool); pass each masked (or absent) selector as `--pii-masked`. No OCR. Selector not masked, or `pii_fields` `[]` / absent → `pii_scrubbed: false` → withheld at Q9, kept locally (`publication.md`, `cleanup.md`). `none_on_screens` → `pii_scrubbed: true`.
-- Kind outside `evidence.capture` → refused (`assertion` always allowed: not a capture). Symlinks, unsafe labels, content not matching extension → refused (exit 2).
 
 ## Data
 

@@ -38,7 +38,7 @@ Unknown id in profile → `--check-profile` warning; skipped.
 
 - Missing capability → its evidence kind absent; gate rejects evidence of a missing capability. Report §6 lists tool + missing; judge `evidence` dimension loses the scenario when a missing capability is in `evidence.capture` (`homologation-judge.md`).
 - Session: reuse when `auth.session_check` keys present; login via `auth.strategy` once; credentials never printed or captured.
-- PII masking via script channel before each screenshot (`execution-lanes.md` → Evidence). Script unavailable → screenshots stay local (`pii_scrubbed: false`) unless `pii_fields` empty.
+- PII masking via script channel before each screenshot (`evidence-capture.md`). Script unavailable → screenshots stay local (`pii_scrubbed: false`) unless `pii_fields` empty.
 - Tool answers unexpectedly (unknown format, incoherent state) → stall (`failure-triage.md`), not a triage class.
 - **Image budget:** assert on text (a11y snapshot / page text), never on a screenshot image. Save screenshot to file without viewing when tool allows; view image only for visual / usability / responsive judgment.
 

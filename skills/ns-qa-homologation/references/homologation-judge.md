@@ -8,7 +8,7 @@ Per executed scenario (`pass`/`fail`/`flaky`) × each AC in `covers`: do steps +
 
 | `kind` | `ref` | Check |
 | ------ | ----- | ----- |
-| `junit_case` | JUnit file or round of this scenario | test case tagged `@S-n` + `@AC-n` (0.9.0+: `@<iid>:S-n` + `@<iid>:AC-n`) (gate) |
+| `junit_case` | JUnit file or round of this scenario | test case tagged `@S-n` + `@AC-n` (0.9.0–0.12.x: `@<iid>:S-n` + `@<iid>:AC-n`; 0.13.0+: from declared spec, or title in its `cases`) (gate) |
 | `spec_line` | `<spec path>:<line>` | path = a `spec` this scenario ran (gate); file in run's E2E worktree (else `e2e_root`); line asserts (`expect(`, `.should(`, `assert…`, `.toHave…(`, `.toBe…(`) (`qa_judge.py`) |
 | `evidence` | capture of this scenario (non-JUnit, non-assertion) | listed in scenario `evidence` (gate) |
 | `assertion` | assertion record of this scenario | listed in scenario `evidence`, `match: true` (gate) |

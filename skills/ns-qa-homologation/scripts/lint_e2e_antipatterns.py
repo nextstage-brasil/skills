@@ -7,7 +7,7 @@ they change what the report says. Comments are ignored; string contents are igno
 (selector literals, test titles, event/config names). Spec-only rules (raw-selector, spec-intercept, cypress-env,
 focused-or-skipped, no-assertion) apply to spec files (*.cy.*, *.spec.*, *.test.*); support files, page objects
 and fixtures get the remaining rules. no-assertion: a test whose title carries a scenario/criterion tag
-(@S-n, @AC-n, @<iid>:S-n, @<iid>:AC-n) must call an assertion (expect(, .should(, .and(, assert, .toHave…,
+(@S-n, @AC-n; legacy @<iid>:S-n, @<iid>:AC-n) must call an assertion (expect(, .should(, .and(, assert, .toHave…,
 .toBe…) or a repo helper listed in config assertion_helpers.
 Approximation: JavaScript regex literals are not tokenized (a '//' inside one starts a comment).
 

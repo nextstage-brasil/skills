@@ -270,6 +270,28 @@ def v09_ledger(run_dir: Path) -> dict:
     return ledger
 
 
+V13_TITLE = "save stores the record @S-1 @AC-1"
+
+
+def v13_junit(title: str = V13_TITLE, spec: str | None = V09_SPEC) -> bytes:
+    """One-case round report; spec = the suite's `file` attribute (None: attribute absent)."""
+    file_attr = f' file="{spec}"' if spec else ""
+    return f'<testsuite name="records"{file_attr}><testcase name="{title}"/></testsuite>'.encode()
+
+
+def v13_ledger(run_dir: Path, junit: bytes | None = None, specs: list[dict] | None = None) -> dict:
+    """v09_ledger as a 0.13.0 run records it: S-1 declares its spec file (specs) and is credited by a bare-tagged case
+    whose JUnit `file` is that spec."""
+    ledger = v09_ledger(run_dir)
+    write_json(run_dir / "run.json", {"skill_version": "0.13.0"})
+    data = v13_junit() if junit is None else junit
+    (run_dir / V09_JUNIT).write_bytes(data)
+    first = ledger["scenarios"][0]
+    first["evidence"][0]["sha256"] = sha256_bytes(data)
+    first["specs"] = specs if specs is not None else [{"path": V09_SPEC}]
+    return ledger
+
+
 def write_ledger(run_dir: Path, ledger: dict) -> Path:
     path = run_dir / "qa-ledger.json"
     path.write_text(json.dumps(ledger), encoding="utf-8")

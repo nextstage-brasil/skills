@@ -4,7 +4,7 @@ description: "(NS) Acceptance homologation (QA) of a delivered GitLab issue: pro
 license: Apache-2.0
 metadata:
   author: nextstage-brasil
-  version: "0.12.0"
+  version: "0.13.0"
 depends:
   - ns-harness
   - ns-e2e-tests
@@ -16,9 +16,9 @@ depends:
 
 Acceptance homologation of a **delivered** issue against the running system. Phases Q0–Q10, state on disk, project values only in QA profile. Evaluates product, not code: `ns-judge` proves diff vs ACs; this skill homologates behavior. Verdict scale (4 levels + confidence) + homologation score belong here only — `ns-judge` "no second rubric" rule stays inside `ns-judge`. Ledger consistency stays binary (`qa_gate.py` exit 0 or reject).
 
-## Implementation status (v0.12.0)
+## Implementation status (v0.13.0)
 
-Delivered: every phase Q0–Q10 at its level (L0 plan + local report; L1 status sync, env, execution, verdict, judge, cleanup; L2 publication; L3 automation), routing row 0 (keyword), `qa-agent` bridge (bridge mode pauses), dev → QA handoff (local file or `ns-dev:handoff` comment), dev ↔ QA status cycle (`references/status-cycle.md`), `provider: auto` env discovery + local cache.
+Delivered: every phase Q0–Q10 at its level (L0 plan + local report; L1 status sync, env, execution, verdict, judge, cleanup; L2 publication; L3 automation), routing row 0 (keyword), `qa-agent` bridge (bridge mode pauses), dev → QA handoff (local file or `ns-dev:handoff` comment), dev ↔ QA status cycle (`references/status-cycle.md`), `provider: auto` env discovery + local cache, runner credit from declared spec files only (bare `@S-n`, no issue number: `references/test-design.md`).
 
 **Caps:** `environment.provider: none` runs as **L0**; `# inferred` field → ≤ L1; `provider: auto` cache not yet validated by a healthy run → ≤ L1 (`references/env-discovery.md`). `qa_gate.py --check-profile` returns `autonomy_effective` + `autonomy_caps`; report §1 states declared vs effective + reasons. Never run a phase outside the effective level.
 

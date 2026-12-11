@@ -36,7 +36,7 @@ from qa_fixtures import (
 )
 from qa_confirm_rules import cross_check  # noqa: E402
 from qa_i18n import Labels  # noqa: E402  (qa_fixtures puts scripts/ on sys.path)
-from qa_junit_rules import TagScope, map_cases, parse_reports  # noqa: E402
+from qa_junit_rules import BARE, SCOPED, TagScope, map_cases, parse_reports  # noqa: E402
 from qa_junit_sets import ReportSet, check_listed, copies, source_from_args  # noqa: E402
 from qa_report_facts import IssueLines, ReportFacts  # noqa: E402
 from qa_report_rounds import commit_rows, cross_check_value, fix_diff_blocks, got_value, issue_scope_lines  # noqa: E402
@@ -59,7 +59,7 @@ class _Reasons(unittest.TestCase):
 
 class TagScopeTests(_Reasons):
     def test_scoped_run_credits_only_own_issue(self):
-        scope = TagScope.for_issue("group/app#42", scoped=True)
+        scope = TagScope(iid="42", mode=SCOPED)
         mapped, _ = _cases("saves @42:S-1 @42:AC-1", scope)
         self.assertEqual(list(mapped), ["S-1"])
         mapped, unmapped = _cases("saves @S-1 @AC-1", scope)
@@ -70,10 +70,10 @@ class TagScopeTests(_Reasons):
         self.assertReason([item["reason"] for item in unmapped], "317")
 
     def test_older_run_keeps_bare_tags(self):
-        scope = TagScope.for_issue("group/app#42", scoped=False)
+        scope = TagScope(iid="42", mode=BARE)
         self.assertEqual(list(_cases("saves @S-1 @AC-1", scope)[0]), ["S-1"])
         self.assertEqual(scope.tag("S-1"), "@S-1")
-        self.assertEqual(TagScope.for_issue("group/app#42", scoped=True).tag("S-1"), "@42:S-1")
+        self.assertEqual(TagScope(iid="42", mode=SCOPED).tag("S-1"), "@42:S-1")
 
 
 class ReportSetTests(_Reasons):
@@ -353,8 +353,9 @@ class ReportPieceTests(_Reasons):
         block = "\n".join(rounds_block(_view(base_run(), facts=ReportFacts(rounds=(manifest,)))))
         self.assertIn("Runner rounds (1)", block)
         self.assertIn(f"without assertion: {V09_SPEC}", block)
-        self.assertEqual(rerun_tag(_view({**base_run(), "skill_version": "0.9.0"}), "S-1"), "@42:S-1")
-        self.assertEqual(rerun_tag(_view(base_run()), "S-1"), "@S-1")
+        scenario = {"id": "S-1"}
+        self.assertEqual(rerun_tag(_view({**base_run(), "skill_version": "0.9.0"}), scenario, V09_SPEC), "@42:S-1")
+        self.assertEqual(rerun_tag(_view(base_run()), scenario, V09_SPEC), "@S-1")
 
 
 if __name__ == "__main__":

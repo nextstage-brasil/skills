@@ -10,7 +10,7 @@
 | `impact.md`, `diff-plan.json` | Q3 | `impact-mapping.md` |
 | `plan.yml` | Q4 | `test-design.md` |
 | `env.json`, `env/<command>-<n>.json` | Q5 | `environment.md`, `qa-env-contract.md` |
-| `qa-ledger.json`, `results/<round>/*.xml`, `runner/*.json`, `evidence/` (+ `index.md`), `raw/` (+ `raw/spec-fix/`, runner logs `raw/runner-<dir>-run-<n>.log`) | Q6 | `execution-lanes.md`, `runner-rounds.md`, `failure-triage.md` |
+| `qa-ledger.json`, `results/<round>/*.xml`, `runner/*.json`, `evidence/` (+ `index.md`), `raw/` (+ `raw/spec-fix/`, runner logs `raw/runner-<dir>-run-<n>.log`) | Q6 | `execution-lanes.md`, `evidence-capture.md`, `runner-rounds.md`, `failure-triage.md` |
 | `verdict.json` | Q7 | `verdict-rubric.md` |
 | `qa-judgment.json`; ledger `adherence`, `judge_rounds` | Q7b | `homologation-judge.md` |
 | `report.md` | after Q4 (L0) / Q7b | `scripts/qa_report.py render` + agent slots: `report-rendering.md` (L2+: comment body) |

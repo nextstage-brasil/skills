@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from qa_common import find_duplicates
+from qa_junit_rules import declared_specs_problems
 from qa_schema_lite import SchemaLite
 
 _CRITICALITY_RANK = {"critical": 3, "high": 2, "medium": 1, "low": 0}
@@ -217,12 +218,19 @@ def _card_field_errors(plan: dict) -> list[str]:
             for index, scenario in enumerate(plan["scenarios"]) for name in CARD_FIELDS if name not in scenario]
 
 
+def _declared_spec_errors(plan: dict, required: bool) -> list[str]:
+    """Runner specs (references/test-design.md → Declared specs); required: run created by 0.13.0+."""
+    return [f"plan.scenarios.{scenario['id']}: {problem}" for scenario in plan["scenarios"]
+            for problem in declared_specs_problems(scenario, required)]
+
+
 def check_plan(
     acceptance: object, plan: object, acceptance_schema: SchemaLite, plan_schema: SchemaLite,
-    require_card_fields: bool = False, issue_lines: dict | None = None,
+    require_card_fields: bool = False, issue_lines: dict | None = None, require_specs: bool = False,
 ) -> PlanReport:
     """require_card_fields: run.json records skill_version 0.7.0+ (older run dirs stay valid without them).
-    issue_lines = re-derived issue-lines.json (runs created by 0.8.0+): every line maps to an AC or an exclusion."""
+    issue_lines = re-derived issue-lines.json (runs created by 0.8.0+): every line maps to an AC or an exclusion.
+    require_specs: run created by 0.13.0+ (runner scenarios declare their spec files)."""
     errors = [f"acceptance.yml {error}" for error in acceptance_schema.validate(acceptance)]
     errors += [f"plan.yml {error}" for error in plan_schema.validate(plan)]
     if errors:
@@ -233,6 +241,7 @@ def check_plan(
         report.errors.extend(check(ctx))
     if require_card_fields:
         report.errors.extend(_card_field_errors(plan))
+    report.errors.extend(_declared_spec_errors(plan, require_specs))
     if issue_lines is not None:
         report.errors.extend(_issue_line_errors(acceptance, issue_lines))
         report.summary["issue_lines"] = issue_line_summary(acceptance, issue_lines)

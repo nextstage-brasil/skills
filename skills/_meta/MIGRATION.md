@@ -53,7 +53,7 @@ New rules bind only runs whose `run.json` `skill_version` ≥ 0.9.0, unless mark
 | ------- | ------- | ------ |
 | `ns-qa-homologation` rounds | 0.8.0 → 0.9.0 | New `scripts/qa_runner.py command`: lints specs, snapshots them, checks E2E worktree (from `<remote>/<base>`, same HEAD every round), writes `runner/<dir>-run-<n>.json` (`templates/qa-round.schema.json`), prints argv (retries 0, base URL = run env, JUnit into round folder). Never executes. `references/runner-rounds.md` |
 | JUnit merge | 0.9.0 | All runs: `--junit` takes a round folder (`results/run-<n>/`, every `*.xml` merged whole) or one file. 0.9.0+: round folder + manifest required; target URL = `environment.url`; run records `target_url`, `spec_sha256`; `spec_fix` needs changed spec (diff → `raw/spec-fix/S-<n>-<k>.diff`, `fix_diff`), `none` needs unchanged; ledger `e2e_commit`; copied report (same content) refused |
-| Tags | 0.9.0 | `@<iid>:S-n` / `@<iid>:AC-n` = credit; bare tag = route hint; other issue's number ignored. Older runs keep bare tags. `ns-e2e-tests` 1.4 → 1.5 tag format |
+| Tags | 0.9.0 | `@<iid>:S-n` / `@<iid>:AC-n` = credit; bare tag = route hint; other issue's number ignored. Older runs keep bare tags. `ns-e2e-tests` 1.4 → 1.5 tag format. Replaced from 0.13.0 (Post-wave adjustment below) |
 | Lint | 0.9.0 | All runs: rules `no-assertion` (tagged test without assertion; config `assertion_helpers`), `in-spec-retries`, `expected-failure` (last two never disabled). `ns-reviewer` 2.5 → 2.6 rule table |
 | Triage | 0.9.0 | All runs: `cross_check` on run confirming PRODUCT (`not_reproduced` → TEST fix_spec, `inconclusive` → stall). 0.9.0+: PRODUCT suspicion in window → TEST without `spec_error` stalls; confirmed defect on critical/high AC needs `cross_check` `confirmed` (+ assertion `match: false`) or `no_tool` |
 | Evidence | 0.9.0 | Evidence kind `assertion` (`qa_evidence.py add --kind assertion`, `scripts/qa_assertions.py`); cite kind `assertion`. 0.9.0+: browser pass/fail backed by matching record; record from missing capability refused. Report "Got" = unmet record |
@@ -104,6 +104,23 @@ Additive: older run dirs keep their Q1 / Q9 rules; new rules bind runs whose `ru
 | `ns-execution-gitlab-issue` | 1.8 → 1.9 | Phase 5 also posts the handoff as internal comment, first line `<!-- ns-dev:handoff;commit=<sha> -->` + file text (one per delivery; latest wins). Dev issue stays `status_done` |
 | `ns-gitlab-board-sync` | 1.3 → 1.4 | Notes: QA flow starts from `status_done`, may set dev issue via `dev_result`; homologation statuses untouched by this skill |
 | Tests + evals | 0.12.0 | `test_qa_status_cycle.py`; harness smoke (routing warning, `--force` line, Python warning per skill, `qa-agent` body upgrade); eval 10 (re-homologation, comment handoff); adversarial: bridge infers approval, move dev issue by hand |
+
+### Post-wave adjustment — spec tags without issue number
+
+Replaces Wave 2b issue-scoped tags (D4.8). Product-owner decision: spec born from an issue then belongs to business, never to that issue. Still solved: spec merged by another issue's homologation carrying same bare `@S-1` never credits this run's S-1. Binds runs whose `run.json` `skill_version` ≥ 0.13.0; 0.9.0–0.12.x runs resume with `@<iid>:S-n` credit, older runs with bare tags.
+
+| Surface | Version | Change |
+| ------- | ------- | ------ |
+| Tags | 0.12.0 → 0.13.0 | Titles: bare `@S-n` + `@AC-n`, never issue number. Issue-prefixed tag (`@<n>:S-k`) = unmapped hint, never credit |
+| Declared specs | 0.13.0 | `plan.yml` runner scenario `specs: [{path, cases?}]` (required; `path` relative to `e2e_root`, no `..`); copied to ledger (`init-ledger`), `--check-ledger` matches plan. JUnit case credits only when its `file` = declared path **and** (bare `@S-n`, or exact title in that path's `cases`). No `file` attribute or undeclared file = hint, no run; `@AC-n` alone never credits |
+| Q4 / Q8 | 0.13.0 | Q4 tag / route hit = hint; reuse = declare file (+ `cases` when tag numbers differ; existing tags never renamed). Q8 "existing coverage reused" only for declared specs |
+| Proof | 0.13.0 | `--check-ledger` re-derivation, adherence `junit_case` (declared spec), report rerun (bare tag + spec; whole spec when `cases` listed), Q8 `record-run` follow the rule. `references/evidence-capture.md` split from `execution-lanes.md` |
+| Runner | 0.13.0 | Playwright round env adds `PLAYWRIGHT_JUNIT_ADD_FILE_ATTRIBUTE=1` + `PLAYWRIGHT_JUNIT_FILE_ROOT=<e2e root>`: its junit reporter writes no case `file` otherwise, so no case could map to a declared spec |
+| `ns-e2e-tests` | 1.5 → 1.6 | Homologation titles bare `@S-n` / `@AC-n`; spec at caller's declared path; Playwright junit env carries the file attribute |
+| `ns-reviewer` | 2.6 → 2.7 | `e2e-spec` mode: issue number in tag or spec outside declared paths = Warning |
+| Tests + evals | 0.13.0 | `test_qa_spec_credit.py`; gate mutations `MutateLedgerV13`; adversarial 9 rewritten, 20 (same bare tag, undeclared file), 21 (issue number in tag) |
+
+**Consumer note:** specs merged by 0.9–0.12 runs with `@<iid>:` tags may be retagged to bare tags (new runs never write issue numbers); until then a new run reuses them only by declaring the file and listing exact titles in `cases`.
 
 ## Breaking change — harness installs no third-party skills (2026-11-30)
 

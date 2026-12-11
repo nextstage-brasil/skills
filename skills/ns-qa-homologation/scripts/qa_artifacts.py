@@ -8,6 +8,7 @@ from pathlib import Path
 
 from qa_common import InvalidInput, Rejected, created_since, load_json, sha256_file
 from qa_issue_lines import ISSUE_LINES_FILE, ISSUE_LINES_SINCE, rederive
+from qa_junit_rules import DECLARED_SPECS_SINCE
 from qa_ledger_rules import LedgerReport, check_ledger
 from qa_plan_rules import PlanReport, check_plan
 from qa_schema_lite import load_schema
@@ -141,7 +142,8 @@ def issue_lines_errors(run_dir: Path) -> list[str]:
 
 
 def checked_plan(run_dir: Path) -> PlanReport:
-    """--check-plan: acceptance.yml + plan.yml (+ issue-lines.json completeness from 0.8.0) of the run dir."""
+    """--check-plan: acceptance.yml + plan.yml (+ issue-lines.json completeness from 0.8.0, runner specs from 0.13.0)
+    of the run dir."""
     issue_lines, line_errors = _issue_lines(run_dir)
     report = check_plan(
         read_yaml(run_dir / ACCEPTANCE_FILE),
@@ -150,6 +152,7 @@ def checked_plan(run_dir: Path) -> PlanReport:
         load_schema(TEMPLATES / "qa-plan.schema.json"),
         require_card_fields=run_created_since(run_dir, CARD_FIELDS_SINCE),
         issue_lines=issue_lines,
+        require_specs=run_created_since(run_dir, DECLARED_SPECS_SINCE),
     )
     report.errors[:0] = line_errors
     return report

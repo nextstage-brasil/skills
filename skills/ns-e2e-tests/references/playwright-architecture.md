@@ -38,8 +38,8 @@ Never invent test ids absent from app contract; missing → report gap.
 
 ## Run (homologation)
 
-`npx playwright test <spec> --retries=0 --reporter=junit` with `PLAYWRIGHT_JUNIT_OUTPUT_NAME=<run_dir>/<dir>/<name>.xml` (caller gives path). Traces/videos/screenshots → caller `raw/`. One explicit run per invocation.
+`npx playwright test <spec> --retries=0 --reporter=junit` with `PLAYWRIGHT_JUNIT_OUTPUT_NAME=<run_dir>/<dir>/<name>.xml` (caller gives path), `PLAYWRIGHT_JUNIT_ADD_FILE_ATTRIBUTE=1`, `PLAYWRIGHT_JUNIT_FILE_ROOT=<e2e root>` (case `file` = spec path; credit needs it). Traces/videos/screenshots → caller `raw/`. One explicit run per invocation.
 
 ## Tags
 
-Test title carries exact tokens `@<iid>:S-n` + one `@<iid>:AC-n` per covered AC (`<iid>` = dev issue number; title string, so JUnit names carry them); coexist with `@smoke` / `@regression`; never rename existing tags.
+Test title carries exact tokens `@S-n` + one `@AC-n` per covered AC, never issue number (title string, so JUnit names carry them); spec at path caller declares; coexist with `@smoke` / `@regression`; never rename existing tags.

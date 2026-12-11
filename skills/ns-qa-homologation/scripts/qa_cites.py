@@ -2,8 +2,9 @@
 """Adherence citations (ledger adherence[].cites): what proves that a scenario shows an AC. Stdlib only.
 
 An `adherent: true` decision must cite proof that belongs to its scenario (references/homologation-judge.md):
-  junit_case  JUnit file or round folder of the scenario, with a test case tagged @S-<n> and @AC-<n>
-              (runs created by 0.9.0+: @<iid>:S-<n> and @<iid>:AC-<n>)
+  junit_case  JUnit file or round folder of the scenario, with a test case mapped to it and tagged @S-<n> and
+              @AC-<n> (runs created by 0.9.0-0.12.x: @<iid>:S-<n> and @<iid>:AC-<n>); runs created by 0.13.0+: the
+              case comes from a spec the scenario declares (mapping), or its title is listed in that spec's cases
   spec_line   <spec>:<line>, spec = a file this scenario ran (ledger history `spec`); the line must assert
   evidence    a capture of this scenario (not junit: cite junit_case instead)
   assertion   an assertion record of this scenario whose expectation was met (match true)
@@ -19,7 +20,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from qa_common import ASSERTION_KIND, JUNIT_KIND
-from qa_junit_rules import JunitCase
+from qa_junit_rules import JunitCase, listed_case
 
 # Assertion call on a spec line: expect(...), .should(...), assert..., .toHave...(...), .toBe...(...).
 _ASSERTION = re.compile(r"\bexpect\s*\(|\.should\s*\(|\bassert\w*\s*[.(]|\.toHave\w*\s*\(|\.toBe\w*\s*\(")
@@ -53,8 +54,14 @@ def _junit_case_problem(scenario: dict, ac: str, ref: str, proofs: Proofs) -> st
     if isinstance(cases, str):
         return f"junit_case {ref} unreadable: {cases}"
     tagged = [case for case in cases.get(scenario["id"], [])
-              if scenario["id"] in case.scenarios and ac in case.criteria]
-    return None if tagged else f"junit_case {ref}: no test case tagged {proofs.tag(scenario['id'])} {proofs.tag(ac)}"
+              if (scenario["id"] in case.scenarios and ac in case.criteria) or listed_case(scenario, case)]
+    if tagged:
+        return None
+    tags = f"{proofs.tag(scenario['id'])} {proofs.tag(ac)}"
+    if scenario.get("specs"):
+        return (f"junit_case {ref}: no test case of a spec {scenario['id']} declares tagged {tags} or listed in its "
+                "cases")
+    return f"junit_case {ref}: no test case tagged {tags}"
 
 
 def _spec_line_problem(scenario: dict, ref: str) -> str | None:

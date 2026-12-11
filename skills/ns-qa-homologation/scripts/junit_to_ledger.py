@@ -3,13 +3,15 @@
 
 One round = one explicit runner invocation (retries forced to 0): Cypress writes one JUnit file per spec, so the
 round folder results/<round>/ is merged whole (several --junit files = the files of one round folder). Test cases
-map to runner-lane scenarios by exact tokens in the test case name, classname or enclosing testsuite names:
-``@<iid>:S-n`` / ``@<iid>:AC-n`` in runs created by 0.9.0+ (bare ``@S-n`` / ``@AC-n`` = route hint, never credit),
-bare tags in older runs; ``@AC-n`` must resolve to exactly one runner scenario. Other tokens (``@smoke``) are
-ignored. Per mapped scenario: one history run appended (outcome, change, health unknown, source; failure = first
-message line of a failed case, secrets and e-mails redacted; spec = the case's or nearest suite's `file`), a junit
-evidence entry per report file (sha256), and the triage replay applied when terminal
-(references/execution-lanes.md, references/runner-rounds.md).
+map to runner-lane scenarios by exact tokens in the test case name, classname or enclosing testsuite names.
+Runs created by 0.13.0+: bare ``@S-n`` credits only from a spec file the scenario declares (ledger ``specs``, copied
+from plan.yml), or the exact test title listed in that file's ``cases``; unknown spec file, undeclared file or an
+issue-prefixed tag = unmapped hint, never credit. Runs created by 0.9.0-0.12.x: ``@<iid>:S-n`` / ``@<iid>:AC-n``
+(bare = route hint). Older runs: bare tags. Outside 0.13.0+ ``@AC-n`` alone must resolve to exactly one runner
+scenario. Other tokens (``@smoke``) are ignored. Per mapped scenario: one history run appended (outcome, change,
+health unknown, source; failure = first message line of a failed case, secrets and e-mails redacted; spec = the
+case's or nearest suite's `file`), a junit evidence entry per report file (sha256), and the triage replay applied
+when terminal (references/execution-lanes.md, references/runner-rounds.md, references/test-design.md).
 
 Runs created by 0.9.0+ also bind the run to its round manifest (qa_runner.py command): the round folder needs
 runner/results-<round>.json, the target URL must be the ledger environment.url, every run records target_url and
@@ -115,6 +117,10 @@ class _Round:
     strict: bool
     manifest: dict | None = None
     diffs: dict[str, str] = field(default_factory=dict)  # run-dir path -> diff text, written with the ledger
+
+    def since(self, version: str) -> bool:
+        """Run created by skill `version` or later (run.json skill_version)."""
+        return run_created_since(self.run_dir, version)
 
 
 def _parse_changes(values: list[str]) -> dict[str, str]:
@@ -222,7 +228,7 @@ def _merge(ledger: dict, cases: list[JunitCase], changes: dict[str, str], report
     )
     if already:
         raise Rejected(f"{report.junit_path} already merged into {', '.join(already)}")
-    scope = TagScope.for_issue(ledger["issue"]["dev"], scoped=current.strict)
+    scope = TagScope.for_run(ledger["issue"]["dev"], current.since)
     per_scenario, unmapped = map_cases(cases, ledger["scenarios"], scope)
     report.unmapped.extend(unmapped)
     unknown = sorted(set(changes) - set(per_scenario), key=id_key)
@@ -248,7 +254,8 @@ def _merge(ledger: dict, cases: list[JunitCase], changes: dict[str, str], report
         result = _apply_run(by_id[scenario_id], observed, changes.get(scenario_id, "none"), current, resets)
         report.scenarios.append({"id": scenario_id, "outcome": outcome, "testcases": labels, **result})
     if not report.scenarios:
-        raise Rejected(f"{report.junit_path}: no test case recorded a run for a runner scenario")
+        raise Rejected(f"{report.junit_path}: no test case recorded a run for a runner scenario",
+                       *(f"{item['testcase']}: {item['reason']}" for item in report.unmapped))
 
 
 def _cited_fingerprints(ledger: dict, run_dir: Path) -> dict[str, str]:
@@ -302,7 +309,7 @@ def _run(args: argparse.Namespace) -> dict:
     current = _Round(report_set, digests, run_dir, strict=run_created_since(run_dir, ROUNDS_SINCE))
     if current.strict:
         _bind_manifest(ledger, current, fingerprints(raws))
-    scope = TagScope.for_issue(ledger["issue"]["dev"], scoped=current.strict)
+    scope = TagScope.for_run(ledger["issue"]["dev"], current.since)
     cases = parse_reports(raws, scope)
     set_digest = digests[source] if not report_set.is_folder else canonical_sha256(sorted(digests.values()))
     report = _MergeReport(junit_path=source, junit_sha256=set_digest, testcases=len(cases), files=digests)

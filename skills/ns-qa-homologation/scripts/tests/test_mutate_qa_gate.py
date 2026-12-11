@@ -15,6 +15,7 @@ from qa_fixtures import (
     V09_JUNIT,
     V09_RECORD,
     V09_ROUND,
+    V09_SPEC,
     assertion_record,
     acceptance_yml_for,
     base_ledger,
@@ -24,6 +25,8 @@ from qa_fixtures import (
     run_gate,
     sha256_bytes,
     v09_ledger,
+    v13_junit,
+    v13_ledger,
     write_acceptance_for,
     write_json,
     write_ledger,
@@ -234,7 +237,7 @@ V08_LEDGER_MUTATIONS = {
 }
 
 
-# Rules of runs created by 0.9.0+: runner rounds, issue-scoped tags, assertion records, cross-check.
+# Rules of runs created by 0.9.0+: runner rounds, issue-scoped tags (0.9.0-0.12.x), assertion records, cross-check.
 def round_cited_as_file(ledger: dict, _run_dir: Path) -> None:
     ledger["scenarios"][0]["history"][0]["source"] = V09_JUNIT
 
@@ -528,6 +531,98 @@ class MutateLedgerV09(_ReasonCase):
             run_dir = Path(tmp)
             write_json(run_dir / "run.json", {"skill_version": "0.8.0"})
             ledger = v08_ledger(run_dir)
+            write_acceptance_for(run_dir, ledger)
+            code, payload = self._check(run_dir, ledger)
+            self.assertEqual(code, 0, payload)
+
+
+# Rules of runs created by 0.13.0+: bare tags credit only from the spec files a scenario declares.
+def _rewrite_round(ledger: dict, run_dir: Path, data: bytes) -> None:
+    (run_dir / V09_JUNIT).write_bytes(data)
+    ledger["scenarios"][0]["evidence"][0]["sha256"] = sha256_bytes(data)
+
+
+def same_tag_in_undeclared_file(ledger: dict, run_dir: Path) -> None:
+    _rewrite_round(ledger, run_dir, v13_junit(spec="cypress/e2e/reports.cy.ts"))
+
+
+def issue_prefixed_tag(ledger: dict, run_dir: Path) -> None:
+    _rewrite_round(ledger, run_dir, v13_junit(title="save stores the record @42:S-1 @42:AC-1"))
+
+
+def spec_file_unknown(ledger: dict, run_dir: Path) -> None:
+    _rewrite_round(ledger, run_dir, v13_junit(spec=None))
+
+
+def specs_dropped(ledger: dict, _run_dir: Path) -> None:
+    del ledger["scenarios"][0]["specs"]
+
+
+def specs_on_browser_scenario(ledger: dict, _run_dir: Path) -> None:
+    ledger["scenarios"][1]["specs"] = [{"path": V09_SPEC}]
+
+
+def specs_escape_root(ledger: dict, _run_dir: Path) -> None:
+    ledger["scenarios"][0]["specs"] = [{"path": "e2e/../save.cy.ts"}]
+
+
+def listed_title_from_other_file(ledger: dict, run_dir: Path) -> None:
+    _rewrite_round(ledger, run_dir, v13_junit(title="@S-3 @AC-5 saves", spec="cypress/e2e/reports.cy.ts"))
+    ledger["scenarios"][0]["specs"] = [{"path": V09_SPEC, "cases": ["@S-3 @AC-5 saves"]}]
+
+
+V13_LEDGER_MUTATIONS = {
+    same_tag_in_undeclared_file: f"{V09_ROUND} has no testcase for S-1",
+    issue_prefixed_tag: f"{V09_ROUND} has no testcase for S-1",
+    spec_file_unknown: f"{V09_ROUND} has no testcase for S-1",
+    specs_dropped: "runner scenario S-1 declares no specs",
+    specs_on_browser_scenario: "/scenarios/1: specs on a browser scenario",
+    specs_escape_root: "/scenarios/0/specs/0/path: does not match",
+    listed_title_from_other_file: f"{V09_ROUND} has no testcase for S-1",
+}
+
+
+class MutateLedgerV13(_ReasonCase):
+    """0.13.0 run: bare tags, credit only from declared spec files (or listed titles), issue-prefixed tags = hints."""
+
+    def _check(self, run_dir: Path, ledger: dict) -> tuple[int, dict]:
+        return run_gate(["--check-ledger", str(write_ledger(run_dir, ledger))])
+
+    def test_baseline_consistent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            ledger = v13_ledger(run_dir)
+            write_acceptance_for(run_dir, ledger)
+            code, payload = self._check(run_dir, ledger)
+            self.assertEqual(code, 0, payload)
+
+    def test_listed_case_with_other_tag_numbers_credits(self):
+        """Reuse of an existing business spec: its exact title, listed under the declared file, credits S-1 and backs
+        the junit_case cite although its tags were numbered for another issue."""
+        title = "invoice is saved @S-3 @AC-5"
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            ledger = v13_ledger(run_dir, junit=v13_junit(title=title),
+                                specs=[{"path": V09_SPEC, "cases": [title]}])
+            write_acceptance_for(run_dir, ledger)
+            code, payload = self._check(run_dir, ledger)
+            self.assertEqual(code, 0, payload)
+
+    def test_each_mutation_rejected(self):
+        for mutate, reason in V13_LEDGER_MUTATIONS.items():
+            with self.subTest(mutation=mutate.__name__), tempfile.TemporaryDirectory() as tmp:
+                run_dir = Path(tmp)
+                ledger = clone(v13_ledger(run_dir))
+                write_acceptance_for(run_dir, ledger)
+                mutate(ledger, run_dir)
+                self.assertRejected(*self._check(run_dir, ledger), reason)
+
+    def test_scoped_runs_keep_issue_tags(self):
+        """0.9.0-0.12.x runs stay resumable: their issue-scoped tags still credit, with no specs declared."""
+        with tempfile.TemporaryDirectory() as tmp:
+            run_dir = Path(tmp)
+            ledger = v09_ledger(run_dir)
+            write_json(run_dir / "run.json", {"skill_version": "0.12.0"})
             write_acceptance_for(run_dir, ledger)
             code, payload = self._check(run_dir, ledger)
             self.assertEqual(code, 0, payload)
